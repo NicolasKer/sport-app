@@ -1,7 +1,9 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
 import { parseRestSeconds } from '../services/sheetsApi';
 import { ProgramExercise, ProgramTemplate } from '../types/workout';
+import { estimateTemplateDurationMinutes } from '../utils/workoutEstimator';
+import { formatWorkoutDuration } from './WorkoutSummaryModal';
 
 interface ProgramEditorModalProps {
   isOpen: boolean;
@@ -157,6 +159,23 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
     onClose();
   };
 
+  const estimatedMinutes = useMemo(
+    () =>
+      estimateTemplateDurationMinutes(
+        exercises.map((ex) => ({
+          setsCount: Math.max(1, Number(ex.setsCount) || 1),
+          targetReps: ex.targetReps,
+          restSeconds: parseRestSeconds(ex.restLabel),
+          supersetGroup: ex.supersetGroup.trim() || null,
+          isCardio:
+            ex.isCardio ||
+            ex.name.toLowerCase().includes('cardio') ||
+            ex.targetReps.toLowerCase().includes('min'),
+        }))
+      ),
+    [exercises]
+  );
+
   const updateExercise = (uid: string, patch: Partial<EditableExerciseDraft>) => {
     setExercises((prev) => prev.map((ex) => (ex.uid === uid ? { ...ex, ...patch } : ex)));
   };
@@ -293,7 +312,15 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
           </div>
 
           <div className="editor-ex-header-row">
-            <span>Exercices de la séance ({exercises.length})</span>
+            <span>
+              Exercices ({exercises.length})
+              {estimatedMinutes > 0 && (
+                <>
+                  {' · '}
+                  <span className="est-duration-tag">⏱️ ~{formatWorkoutDuration(estimatedMinutes)}</span>
+                </>
+              )}
+            </span>
             <button
               type="button"
               className="secondary-btn"

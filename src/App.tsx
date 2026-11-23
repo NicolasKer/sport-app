@@ -45,10 +45,15 @@ import {
 import { WorkoutSessionView } from './components/WorkoutSessionView';
 import { HistoryAndStatsView } from './components/HistoryAndStatsView';
 import { SettingsModal } from './components/SettingsModal';
-import { WorkoutSummaryData, WorkoutSummaryModal } from './components/WorkoutSummaryModal';
+import {
+  formatWorkoutDuration,
+  WorkoutSummaryData,
+  WorkoutSummaryModal,
+} from './components/WorkoutSummaryModal';
 import { ProgramEditorModal } from './components/ProgramEditorModal';
 import { ShareAppModal } from './components/ShareAppModal';
 import { normalizeExerciseKey } from './services/sheetsApi';
+import { estimateTemplateDurationMinutes } from './utils/workoutEstimator';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -803,6 +808,7 @@ export const App: React.FC = () => {
                     tpl.exercises.map((e) => e.supersetGroup).filter(Boolean)
                   ).size;
                   const totalSets = tpl.exercises.reduce((s, e) => s + e.setsCount, 0);
+                  const estMins = estimateTemplateDurationMinutes(tpl.exercises);
                   const isRecommended = tpl.id === rotationInfo.nextRecommendedId;
 
                   return (
@@ -844,6 +850,12 @@ export const App: React.FC = () => {
                         <span>{tpl.exercises.length} exercices</span>
                         <span>·</span>
                         <span>{totalSets} séries</span>
+                        {estMins > 0 && (
+                          <>
+                            <span>·</span>
+                            <span className="est-duration-tag">⏱️ ~{formatWorkoutDuration(estMins)}</span>
+                          </>
+                        )}
                         {supersetCount > 0 && (
                           <>
                             <span>·</span>

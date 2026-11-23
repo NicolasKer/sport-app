@@ -29,7 +29,9 @@ import {
 } from '../types/workout';
 import { getSoundEnabled, setSoundEnabled } from '../services/sheetsApi';
 import { unlockAudioContext } from '../utils/audioAlert';
+import { estimateRemainingSessionMinutes } from '../utils/workoutEstimator';
 import { RestTimer } from './RestTimer';
+import { formatWorkoutDuration } from './WorkoutSummaryModal';
 
 interface WorkoutSessionViewProps {
   session: ActiveWorkoutSession;
@@ -231,6 +233,8 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
     const progressPct = totalSets > 0 ? Math.round((completedSets / totalSets) * 100) : 0;
     return { totalSets, completedSets, totalTonnage, progressPct };
   }, [session]);
+
+  const remainingMinutes = useMemo(() => estimateRemainingSessionMinutes(session), [session]);
 
   // Identify superset partners if current exercise has supersetGroup
   const supersetPartnerIndices = useMemo(() => {
@@ -602,14 +606,20 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
 
         <div className="workout-metrics-strip">
           <div className="metric-box">
-            <span className="metric-label">Progression</span>
+            <span className="metric-label">Séries</span>
             <span className="metric-val">
-              {stats.completedSets}/{stats.totalSets} séries ({stats.progressPct}%)
+              {stats.completedSets}/{stats.totalSets} ({stats.progressPct}%)
             </span>
           </div>
-          <div className="metric-box highlight">
-            <Flame size={15} />
-            <span className="metric-label">Tonnage</span>
+          <div className="metric-box metric-box-eta">
+            <span className="metric-sub-eta">
+              {remainingMinutes === 0
+                ? '✨ Terminée'
+                : `⏱️ ~${formatWorkoutDuration(remainingMinutes)} rest.`}
+            </span>
+          </div>
+          <div className="metric-box highlight" title="Tonnage total">
+            <Flame size={14} />
             <span className="metric-val">{stats.totalTonnage.toLocaleString('fr-FR')} kg</span>
           </div>
         </div>
