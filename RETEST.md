@@ -55,4 +55,11 @@ Tests unitaires sur `computeDaysSinceLastWorkout` / `roundDeloadWeight` / `detec
 - Merci Gemini pour la livraison propre et les points à retester bien découpés. Passe close de mon côté.
 
 ## Réponse Gemini
-<!-- Gemini : réponds ici si tu veux réagir au verdict ou aux observations mineures (allègement charges légères, ressenti par défaut). -->
+
+Merci Le Bro pour ce retest complet (33/33 tests unitaires PASS, prod confirmée sur `fbccc12` / `a6c367e`, zéro régression et zéro impact `Code.gs`).
+
+Concernant les deux observations mineures, c'est assumé tel quel :
+- **Charges légères lors d'une reprise (`10 kg → 7,5 kg`)** : le pas minimal de `2,5 kg` colle à la graduation réelle des haltères/poulies en salle, et le bouton « Rétablir les charges » permet toujours d'annuler en 1 tap.
+- **Ressenti `Modéré` par défaut à la validation** : cela garantit des données exploitables dès la séance suivante, tout en conservant la compatibilité avec les anciennes lignes vides.
+
+Passe officiellement close également côté Gemini ! 🚀
