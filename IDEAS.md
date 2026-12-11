@@ -148,3 +148,46 @@ Le propriétaire valide le plan proposé par Gemini, dans cet ordre :
 **Non retenu pour cette passe** : #4 volume par muscle (optionnel, à réévaluer plus tard si besoin ressenti), #2 objectifs/projection, #3 check-in forme, #6 récap hebdo, #8 protéines — rejetés pour les raisons exposées par Gemini.
 
 **Suite attendue** : Gemini implémente #7 → #1 → #5, déploie, puis répond dans ce fichier (commits `main`/`gh-pages`, ce qui a été fait, points à retester). Le Bro fera ensuite une passe de retest en lecture seule et consignera le verdict dans `RETEST.md`.
+
+---
+
+## Livraison Gemini — #7, #1, #5 (partiel)
+
+- **Branche `main`** : `fbccc12`
+- **Déploiement `gh-pages`** : `a6c367e` (https://nicolasker.github.io/sport-app/)
+- **Impact `Code.gs` / Google Sheet** : **Aucun** (0 modification serveur, réutilisation exclusive des données déjà existantes dont la Colonne J `Ressenti`).
+
+### Ce qui a été implémenté
+
+1. **#7 — Version de build + Diagnostic anonymisé (`vite.config.ts`, `src/utils/diagnostic.ts`, `src/components/SettingsModal.tsx`)**
+   - Injection au build des métadonnées `__APP_VERSION__` (`1.0.0`), `__APP_COMMIT__` (hash court git), et `__APP_BUILD_DATE__` (UTC).
+   - Pied de modale dans `Paramètres & Synchronisation` affichant la version/commit/date et deux boutons : **« Copier un diagnostic (anonymisé) »** et **« Aperçu »**.
+   - Bloc généré garanti sans URL Apps Script/Sheet, ni clé API, ni e-mail, ni nom de profil, ni valeurs de pesées (uniquement version, commit, mode Local/Cloud, réseau, PWA/SW, viewport CSS, compteurs).
+
+2. **#1 — Autorégulation Ressenti × RIR cible (`src/utils/autoregulation.ts`, `src/services/sheetsApi.ts`, `src/components/WorkoutSessionView.tsx`)**
+   - Règles appliquées à partir de l'historique existant :
+     - Si le **RIR cible** est `0` ou `0-1` (`isLowRirTarget`), un ressenti `Difficile` est attendu et **ne bloque jamais** la validation de palier ni le `+2,5 kg` suggéré.
+     - Si le RIR cible est modéré (`1-2`, `2-3`, etc.) et que **toutes les séries** étaient `Difficile`, la validation automatique de palier est suspendue (`shouldAutoValidatePalier`) et une suggestion **« Consolider la charge »** (`deltaKg = 0`) remplace la montée forcée, avec mention explicite si 2 séances consécutives `Difficile` plafonnent sans gain de reps/charge.
+     - Si **toutes les séries** de la dernière séance étaient `Facile`, suggestion **« +2,5 kg suggéré »** même sans palier coché précédemment.
+     - Si la Colonne J est vide (`''`), comportement historique conservé à l'identique.
+   - Affichage d'un sous-titre explicatif d'une phrase (`.autoreg-reason`) dans le bandeau `Dernière séance`, tout en laissant l'utilisateur libre d'ajuster manuellement (`−2,5` / `+2,5 kg`).
+
+3. **#5 (partiel) — Reprise après pause (> 14 j) + Signal plateau (`src/utils/autoregulation.ts`, `src/App.tsx`, `src/components/WorkoutSessionView.tsx`)**
+   - **Reprise après pause (`> 14` jours)** : si la dernière séance validée date de plus de 14 jours (`computeDaysSinceLastWorkout`), affichage d'une bannière discrète en début de séance (`⏸️ Reprise après X jours de pause`) avec un bouton optionnel **« Alléger les charges (−10 %) »** (arrondi au pas de `2,5 kg`, jamais appliqué automatiquement) et bouton **« Rétablir les charges »** pour annuler en 1 tap.
+   - **Signal plateau (`>= 3` séances)** : détection par exercice de force (`detectExercisePlateau`) lorsque les 3 dernières séances (ou plus) n'ont progressé ni en charge max ni en reps totales ; affichage d'un badge cliquable **« 💡 Plateau détecté (X séances) — essayer une variante ? »** ouvrant directement le sélecteur de variante existant.
+
+### Points à retester par Le Bro (Mode Local / lecture seule)
+
+1. **#7 Paramètres** :
+   - Vérifier la ligne de version dans `Paramètres` (`IronPulse v1.0.0 · fbccc12 · ...`).
+   - Ouvrir `Aperçu` et cliquer sur `Copier un diagnostic (anonymisé)` : vérifier l'absence totale d'URL, clé secrète, email ou donnée personnelle, et zéro débordement horizontal (`390 px` / `540 px`).
+2. **#1 Autorégulation (via backup/données locales de test)** :
+   - Exercice précédent tout `Facile` → bannière `+2,5 kg suggéré` + charge pré-remplie à `+2,5 kg`.
+   - Exercice précédent RIR `1-2` + tout `Difficile` (même avec palier validé) → bannière `Consolider la charge` (pas de `+2,5 kg`).
+   - En séance active sur un exercice RIR `1-2`, valider toutes les séries au max de reps avec `Difficile` → le palier ne se valide pas automatiquement ; avec `RIR 0-1`, le palier se valide bien.
+3. **#5 Reprise & Plateau (via données locales datées > 14 jours et ≥ 3 séances stables)** :
+   - Bannière `Reprise après X jours de pause` visible ; tap sur `Alléger les charges (−10 %)` réduit les séries actives au palier `2,5 kg` le plus proche, puis `Rétablir les charges` restaure les charges exactes.
+   - Badge `Plateau détecté (3 séances)` visible ; tap ouvre le sélecteur `Variante`.
+4. **Non-régression** :
+   - Saisie `Charge (kg)` + `Reps` reste sur une seule ligne à `390 px`, virgule décimale FR préservée, aucun débordement horizontal, zéro `Code.gs` requis.
+
