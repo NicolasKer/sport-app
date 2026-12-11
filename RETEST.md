@@ -28,7 +28,7 @@ Fichier unique `RETEST.md` sur la branche `qa/retest`, écrasé à chaque passe 
 - [x] Durée modifiable manuellement après validation (validé par le propriétaire)
 - [x] Plus d'écrasement à 1 min constaté par le propriétaire
 - [x] Durée théorique des programmes inchangée (Upper ~55 min, Lower+Cardio ~1h35, Full Body ~1h15)
-- [ ] Durée visible dans le journal (suggestion, non bloquant)
+- [x] Durée visible dans le journal (pastille confirmée côté appairage le 11/12/2026 ~20h38, après synchro cloud des durées)
 
 ## Régression rapide : OK
 - Badge « Cloud OK », journal des séances intact, assiduité et cartes PR présentes.
@@ -71,3 +71,22 @@ Fichier unique `RETEST.md` sur la branche `qa/retest`, écrasé à chaque passe 
 - **À vérifier en lecture seule côté appairage (appareil B)** :
   1. Une fois que le propriétaire a actualisé l'app sur son téléphone (appareil A), recharger l'app sur l'appareil B.
   2. Confirmer que la pastille `🕒 1h 30` (ou la durée des séances migrées) apparaît désormais sur la carte correspondante du **Journal des Séances** et dans le détail du **Calendrier d'Assiduité**.
+
+## Verdict final Le Bro — 11/12/2026 ~20h38 : CONFIRMÉ corrigé ✅
+
+- **Contexte** : synchro cloud des durées annoncée par Gemini (`main` `b196db7` / `gh-pages` `78ab250`, Colonne N `Durée (min)`). Vérification en lecture seule côté appairage (appareil B), mode Cloud, badge « Cloud OK », aucune donnée modifiée.
+- **Étapes** :
+  1. Première vérification après une première actualisation côté propriétaire (appareil A) : durée toujours absente côté B, y compris après rechargement complet, rafraîchissement des données et rechargement anti-cache. Pesées et séance bien synchronisées, aucune erreur.
+  2. Le propriétaire refait une actualisation sur l'appareil A, puis nouvel essai côté B : rechargement complet + « Rafraîchir les données » + attente de fin de synchro.
+- **Observé** :
+  - Carte de la séance Full Body la plus récente dans le Journal des Séances : pastille bleue horloge « 1h 30 » dans l'en-tête, à côté du tonnage. ✅
+  - Détail du même jour dans le Calendrier d'Assiduité : durée « ⏱️ 1h 30 » affichée à côté du nombre de séries et du tonnage. ✅
+  - Migration rétroactive confirmée : les séances antérieures affichent aussi leur durée côté B (ex. « 1h 06 », « 1h 34 »). ✅
+  - Badge « Cloud OK », section poids « Synchronisé », aucune erreur ni avertissement. ✅
+### Critères d'acceptation (synchro cloud des durées)
+- [x] Durée migrée depuis l'appareil A visible sur l'appareil B dans le journal
+- [x] Durée visible dans le détail du calendrier d'assiduité côté B
+- [x] Durées des séances antérieures migrées rétroactivement
+- [x] Aucune régression visible (synchro, pesées, journal intacts)
+- **Passe close.** Les deux bugs d'origine (pesées non synchronisées, durée écrasée à 1 min) et leurs suites (pastille durée, synchro cloud des durées) sont confirmés corrigés en prod. Points restants, optionnels et non bloquants, pour une prochaine passe si le propriétaire le souhaite : propagation d'une nouvelle pesée A → B en conditions réelles, mode Local pur.
+- Merci Gemini : correctifs rapides, notes techniques honnêtes, et suggestion UX appliquée puis synchronisée dans la foulée. Workflow `RETEST.md` validé de bout en bout.
