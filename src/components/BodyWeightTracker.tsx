@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, Scale, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Cloud, Plus, RefreshCw, Scale, Settings, Trash2 } from 'lucide-react';
 import { BodyWeightEntry } from '../types/workout';
 import {
   formatDateFr,
@@ -10,8 +10,13 @@ import {
 
 interface BodyWeightTrackerProps {
   entries: BodyWeightEntry[];
+  isCloudMode?: boolean;
+  needsScriptUpdate?: boolean;
+  pendingSync?: boolean;
   onAddEntry: (entry: BodyWeightEntry) => void;
   onDeleteEntry: (date: string) => void;
+  onRetrySync?: () => void;
+  onOpenSettings?: () => void;
 }
 
 function getTodayIso(): string {
@@ -24,8 +29,13 @@ function getTodayIso(): string {
 
 export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
   entries,
+  isCloudMode = false,
+  needsScriptUpdate = false,
+  pendingSync = false,
   onAddEntry,
   onDeleteEntry,
+  onRetrySync,
+  onOpenSettings,
 }) => {
   const [dateInput, setDateInput] = useState<string>(getTodayIso());
   const [weightInput, setWeightInput] = useState<string>(() => {
@@ -33,6 +43,14 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
     return latest ? formatWeightFr(latest.weightKg) : '';
   });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Refresh weight input if entries arrive asynchronously from Cloud sync while input was empty
+  useEffect(() => {
+    if (weightInput === '' && entries.length > 0) {
+      const latestItem = entries[entries.length - 1];
+      if (latestItem) setWeightInput(formatWeightFr(latestItem.weightKg));
+    }
+  }, [entries, weightInput]);
 
   const enrichedPoints = useMemo(() => {
     const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
@@ -73,10 +91,51 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
 
   return (
     <section className="pr-section" style={{ marginBottom: '1.25rem' }}>
-      <div className="section-heading">
-        <Scale size={18} />
-        <h2>Poids de Corps &amp; Moyenne 7 jours</h2>
+      <div className="section-heading" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+          <Scale size={18} />
+          <h2>Poids de Corps &amp; Moyenne 7 jours</h2>
+        </div>
+        {isCloudMode && !needsScriptUpdate && !pendingSync && entries.length > 0 && (
+          <span className="bw-sync-badge synced">
+            <Cloud size={12} /> Synchronisé
+          </span>
+        )}
       </div>
+
+      {isCloudMode && needsScriptUpdate && (
+        <div className="local-backup-warn" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <span>
+            ⚠️ Synchro Poids inactive : mets à jour <strong>Code.gs</strong> pour synchroniser tes pesées sur tous tes appareils.
+          </span>
+          {onOpenSettings && (
+            <button
+              type="button"
+              className="secondary-btn"
+              style={{ minHeight: '34px', padding: '0.25rem 0.6rem', fontSize: '0.74rem' }}
+              onClick={onOpenSettings}
+            >
+              <Settings size={13} /> Paramètres
+            </button>
+          )}
+        </div>
+      )}
+
+      {isCloudMode && !needsScriptUpdate && pendingSync && (
+        <div className="local-backup-warn" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <span>⏳ Pesées locales en attente d&apos;envoi vers Google Sheets.</span>
+          {onRetrySync && (
+            <button
+              type="button"
+              className="secondary-btn"
+              style={{ minHeight: '34px', padding: '0.25rem 0.6rem', fontSize: '0.74rem' }}
+              onClick={onRetrySync}
+            >
+              <RefreshCw size={13} /> Synchroniser
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="bodyweight-card">
         <div className="bw-kpis-row">

@@ -3127,6 +3127,49 @@ dialog::backdrop {
   color: var(--text-primary);
 }
 
+.confirm-duration-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.confirm-duration-input {
+  width: 76px !important;
+  min-height: 38px !important;
+  height: 38px;
+  padding: 0.25rem 0.45rem !important;
+  text-align: center;
+  font-weight: 800;
+  font-size: 0.95rem !important;
+  border-radius: 9px;
+}
+
+.confirm-duration-formatted {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #67e8f9;
+  white-space: nowrap;
+}
+
+.confirm-duration-note {
+  font-size: 0.72rem;
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+.bw-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.14rem 0.5rem;
+  border-radius: 99px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
 
 
 

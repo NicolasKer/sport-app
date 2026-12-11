@@ -96,16 +96,27 @@ function doPost(e) {
 
     if (payload.action === "saveBodyWeight" && Array.isArray(payload.rows)) {
       let weightSheet = ss.getSheetByName(SHEET_WEIGHT);
+      var updatedAts = Array.isArray(payload.updatedAts) ? payload.updatedAts : null;
       if (!weightSheet) {
         weightSheet = ss.insertSheet(SHEET_WEIGHT);
-        weightSheet.getRange(1, 1, 1, 3).setValues([["Date", "Poids (kg)", "Notes"]]);
+        weightSheet.getRange(1, 1, 1, 4).setValues([["Date", "Poids (kg)", "Notes", "UpdatedAt"]]);
+      } else if (updatedAts && String(weightSheet.getRange(1, 4).getValue() || "") === "") {
+        weightSheet.getRange(1, 4).setValue("UpdatedAt");
       }
       const lastRow = weightSheet.getLastRow();
+      const clearCols = Math.max(4, weightSheet.getLastColumn() || 3);
       if (lastRow >= 2) {
-        weightSheet.getRange(2, 1, lastRow - 1, 3).clearContent();
+        weightSheet.getRange(2, 1, lastRow - 1, clearCols).clearContent();
       }
       if (payload.rows.length > 0) {
-        weightSheet.getRange(2, 1, payload.rows.length, 3).setValues(payload.rows);
+        if (updatedAts && updatedAts.length === payload.rows.length) {
+          var rows4 = payload.rows.map(function (r, idx) {
+            return [r[0], r[1], r[2] || "", Number(updatedAts[idx] || 0)];
+          });
+          weightSheet.getRange(2, 1, rows4.length, 4).setValues(rows4);
+        } else {
+          weightSheet.getRange(2, 1, payload.rows.length, 3).setValues(payload.rows);
+        }
       }
       return jsonResponse({ ok: true });
     }

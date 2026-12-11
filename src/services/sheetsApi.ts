@@ -21,6 +21,8 @@ const STORAGE_KEY_SHEETS_CACHE = 'ironpulse_sheets_cache_v4';
 const STORAGE_KEY_LOCAL_GUEST_SHEETS = 'ironpulse_local_guest_sheets_v1';
 const STORAGE_KEY_CUSTOM_PROGRAM_OVERRIDE = 'ironpulse_custom_program_override_v1';
 const STORAGE_KEY_BODY_WEIGHT = 'ironpulse_bodyweight_v1';
+const STORAGE_KEY_BODY_WEIGHT_PENDING = 'ironpulse_bodyweight_pending_v1';
+const STORAGE_KEY_BODY_WEIGHT_DELETED = 'ironpulse_bodyweight_deleted_v1';
 const STORAGE_KEY_SOUND_ENABLED = 'ironpulse_sound_enabled_v1';
 const STORAGE_KEY_SESSION_DURATIONS = 'ironpulse_session_durations_v1';
 const STORAGE_KEY_APPS_SCRIPT_URL = 'ironpulse_apps_script_url_v3';
@@ -44,6 +46,8 @@ export interface ParsedSheetData {
   }[];
   source: 'gsheets-plugin' | 'apps-script' | 'local-guest' | 'local-cache';
   authError?: string;
+  bodyWeightNeedsScriptUpdate?: boolean;
+  bodyWeightPendingSync?: boolean;
 }
 
 export function isValidAppsScriptUrl(candidate: string): boolean {
@@ -596,10 +600,16 @@ export async function fetchSheetData(): Promise<ParsedSheetData> {
       if (json && json.ok && json.sheets) {
         localStorage.setItem(STORAGE_KEY_SHEETS_CACHE, JSON.stringify(json.sheets));
         saveSheetMeta(json.sheetName, json.sheetUrl);
-        if (Array.isArray(json.sheets['Suivi Poids'])) {
-          mergeAndSaveBodyWeightFromSheet(json.sheets['Suivi Poids']);
-        }
-        return parseSheetsPayload(applyProgramOverrideIfPresent(json.sheets), 'apps-script');
+        const bwSync = await reconcileBodyWeightWithSheet(
+          Array.isArray(json.sheets['Suivi Poids']) ? json.sheets['Suivi Poids'] : []
+        );
+        const parsed = parseSheetsPayload(
+          applyProgramOverrideIfPresent(json.sheets),
+          'apps-script'
+        );
+        parsed.bodyWeightNeedsScriptUpdate = bwSync.needsScriptUpdate;
+        parsed.bodyWeightPendingSync = bwSync.pendingSync;
+        return parsed;
       } else if (json && !json.ok && String(json.error || '').toLowerCase().includes('unauthorized')) {
         authError = json.error || 'Clé secrète API invalide.';
       }
@@ -615,6 +625,7 @@ export async function fetchSheetData(): Promise<ParsedSheetData> {
           'local-cache'
         );
         if (authError) parsed.authError = authError;
+        parsed.bodyWeightPendingSync = isBodyWeightPendingSync();
         return parsed;
       } catch {
         // Ignore corrupt cache
@@ -626,6 +637,7 @@ export async function fetchSheetData(): Promise<ParsedSheetData> {
       'local-cache'
     );
     if (authError) fallback.authError = authError;
+    fallback.bodyWeightPendingSync = isBodyWeightPendingSync();
     return fallback;
   }
 
@@ -1330,6 +1342,74 @@ export async function saveProgramTemplates(templates: ProgramTemplate[]): Promis
   return { ok: true, syncedToSheet: false };
 }
 
+interface DeletedWeightTombstone {
+  date: string;
+  deletedAt: number;
+}
+
+/**
+ * Normalizes sheet dates ("2026-11-21", "'2026-11-21", "21/11/2026", "21/11/2026 00:00:00") to "YYYY-MM-DD".
+ */
+export function normalizeSheetDateToIso(raw: string): string {
+  const s = String(raw || '').trim().replace(/^'/, '');
+  if (!s) return '';
+
+  const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/.exec(s);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+  }
+
+  const frMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s.*)?$/.exec(s);
+  if (frMatch) {
+    return `${frMatch[3]}-${frMatch[2].padStart(2, '0')}-${frMatch[1].padStart(2, '0')}`;
+  }
+
+  return s;
+}
+
+function getBodyWeightTombstones(): DeletedWeightTombstone[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_BODY_WEIGHT_DELETED);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as DeletedWeightTombstone[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBodyWeightTombstones(items: DeletedWeightTombstone[]): void {
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(STORAGE_KEY_BODY_WEIGHT_DELETED);
+    } else {
+      localStorage.setItem(STORAGE_KEY_BODY_WEIGHT_DELETED, JSON.stringify(items));
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function isBodyWeightPendingSync(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY_BODY_WEIGHT_PENDING) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function setBodyWeightPendingSync(pending: boolean): void {
+  try {
+    if (pending) {
+      localStorage.setItem(STORAGE_KEY_BODY_WEIGHT_PENDING, 'true');
+    } else {
+      localStorage.removeItem(STORAGE_KEY_BODY_WEIGHT_PENDING);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 export function getBodyWeightEntries(): BodyWeightEntry[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_BODY_WEIGHT);
@@ -1338,6 +1418,12 @@ export function getBodyWeightEntries(): BodyWeightEntry[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((e) => e && typeof e.date === 'string' && typeof e.weightKg === 'number' && e.weightKg > 0)
+      .map((e) => ({
+        date: normalizeSheetDateToIso(e.date),
+        weightKg: Math.round(e.weightKg * 10) / 10,
+        note: e.note || '',
+        updatedAt: typeof e.updatedAt === 'number' ? e.updatedAt : undefined,
+      }))
       .sort((a, b) => a.date.localeCompare(b.date));
   } catch {
     return [];
@@ -1347,66 +1433,244 @@ export function getBodyWeightEntries(): BodyWeightEntry[] {
 export function saveBodyWeightEntriesLocal(entries: BodyWeightEntry[]): BodyWeightEntry[] {
   const byDate = new Map<string, BodyWeightEntry>();
   for (const e of entries) {
-    if (!e.date || !e.weightKg || e.weightKg <= 0) continue;
-    byDate.set(e.date, { date: e.date, weightKg: Math.round(e.weightKg * 10) / 10, note: e.note || '' });
+    const normDate = normalizeSheetDateToIso(e.date);
+    if (!normDate || !e.weightKg || e.weightKg <= 0) continue;
+    const prev = byDate.get(normDate);
+    if (!prev || (e.updatedAt || 0) >= (prev.updatedAt || 0)) {
+      byDate.set(normDate, {
+        date: normDate,
+        weightKg: Math.round(e.weightKg * 10) / 10,
+        note: e.note || '',
+        updatedAt: typeof e.updatedAt === 'number' ? e.updatedAt : prev?.updatedAt,
+      });
+    }
   }
   const sorted = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
   localStorage.setItem(STORAGE_KEY_BODY_WEIGHT, JSON.stringify(sorted));
   return sorted;
 }
 
-function mergeAndSaveBodyWeightFromSheet(rawRows: string[][]): BodyWeightEntry[] {
+/**
+ * Pure two-way merge by date: supports soft migration of pre-existing local entries,
+ * newer-timestamp resolution on conflicts, and deletion tombstones.
+ */
+export function reconcileBodyWeightLists(
+  localEntries: BodyWeightEntry[],
+  remoteEntries: BodyWeightEntry[],
+  tombstones: DeletedWeightTombstone[],
+  pendingLocal = false
+): {
+  merged: BodyWeightEntry[];
+  needsPush: boolean;
+  nextTombstones: DeletedWeightTombstone[];
+} {
+  const localMap = new Map<string, BodyWeightEntry>();
+  for (const e of localEntries) {
+    const d = normalizeSheetDateToIso(e.date);
+    if (d && e.weightKg > 0) localMap.set(d, { ...e, date: d });
+  }
+
+  const remoteMap = new Map<string, BodyWeightEntry>();
+  for (const e of remoteEntries) {
+    const d = normalizeSheetDateToIso(e.date);
+    if (d && e.weightKg > 0) remoteMap.set(d, { ...e, date: d });
+  }
+
+  const tombMap = new Map<string, number>();
+  for (const t of tombstones) {
+    const d = normalizeSheetDateToIso(t.date);
+    if (d) tombMap.set(d, Math.max(tombMap.get(d) || 0, t.deletedAt || 0));
+  }
+
+  const allDates = new Set<string>([...localMap.keys(), ...remoteMap.keys()]);
+  const merged: BodyWeightEntry[] = [];
+  const nextTombstones: DeletedWeightTombstone[] = [];
+  let needsPush = pendingLocal;
+
+  for (const date of Array.from(allDates).sort()) {
+    const local = localMap.get(date);
+    const remote = remoteMap.get(date);
+    const deletedAt = tombMap.get(date);
+
+    if (local && !remote) {
+      // Soft migration: local-only weigh-in pushed to Cloud on first sync
+      merged.push(local);
+      needsPush = true;
+      continue;
+    }
+
+    if (!local && remote) {
+      if (deletedAt !== undefined && (remote.updatedAt || 0) <= deletedAt) {
+        // Explicitly deleted locally more recently than remote update
+        nextTombstones.push({ date, deletedAt });
+        needsPush = true;
+        continue;
+      }
+      merged.push(remote);
+      continue;
+    }
+
+    if (local && remote) {
+      const lTime = local.updatedAt || 0;
+      const rTime = remote.updatedAt || 0;
+      const differs =
+        Math.round(local.weightKg * 10) !== Math.round(remote.weightKg * 10) ||
+        (local.note || '') !== (remote.note || '');
+
+      if (lTime > rTime) {
+        merged.push(local);
+        if (differs) needsPush = true;
+      } else if (rTime > lTime) {
+        merged.push(remote);
+      } else if (differs && pendingLocal) {
+        merged.push(local);
+        needsPush = true;
+      } else {
+        merged.push(remote);
+      }
+    }
+  }
+
+  return { merged, needsPush, nextTombstones };
+}
+
+function parseRemoteBodyWeightRows(rawRows: string[][]): BodyWeightEntry[] {
   const remoteEntries: BodyWeightEntry[] = [];
   for (let i = 1; i < rawRows.length; i++) {
     const r = rawRows[i];
     if (!r || !r[0]) continue;
-    const date = String(r[0]).trim();
+    const date = normalizeSheetDateToIso(String(r[0]));
     const w = parseFloat(String(r[1] || '').replace(',', '.'));
+    const updatedRaw = Number(r[3]);
     if (date && !isNaN(w) && w > 0) {
-      remoteEntries.push({ date, weightKg: Math.round(w * 10) / 10, note: String(r[2] || '').trim() });
+      remoteEntries.push({
+        date,
+        weightKg: Math.round(w * 10) / 10,
+        note: String(r[2] || '').trim(),
+        updatedAt: Number.isFinite(updatedRaw) && updatedRaw > 0 ? updatedRaw : undefined,
+      });
     }
   }
-  if (remoteEntries.length === 0) return getBodyWeightEntries();
-  const merged = [...getBodyWeightEntries(), ...remoteEntries];
-  return saveBodyWeightEntriesLocal(merged);
+  return remoteEntries;
 }
 
-async function syncBodyWeightToCloud(entries: BodyWeightEntry[]): Promise<boolean> {
+async function reconcileBodyWeightWithSheet(rawRows: string[][]): Promise<{
+  entries: BodyWeightEntry[];
+  needsScriptUpdate: boolean;
+  pendingSync: boolean;
+}> {
+  const remoteEntries = parseRemoteBodyWeightRows(rawRows);
+  const localEntries = getBodyWeightEntries();
+  const tombstones = getBodyWeightTombstones();
+  const pending = isBodyWeightPendingSync();
+
+  const { merged, needsPush, nextTombstones } = reconcileBodyWeightLists(
+    localEntries,
+    remoteEntries,
+    tombstones,
+    pending
+  );
+
+  const saved = saveBodyWeightEntriesLocal(merged);
+  saveBodyWeightTombstones(nextTombstones);
+
+  if (needsPush && saved.length + nextTombstones.length > 0) {
+    const pushRes = await syncBodyWeightToCloud(saved);
+    return {
+      entries: saved,
+      needsScriptUpdate: Boolean(pushRes.needsScriptUpdate),
+      pendingSync: !pushRes.ok,
+    };
+  }
+
+  setBodyWeightPendingSync(false);
+  return { entries: saved, needsScriptUpdate: false, pendingSync: false };
+}
+
+async function syncBodyWeightToCloud(entries: BodyWeightEntry[]): Promise<{
+  ok: boolean;
+  needsScriptUpdate?: boolean;
+  error?: string;
+}> {
   const gasUrl = getAppsScriptUrl();
-  if (!gasUrl) return false;
+  if (!gasUrl) return { ok: false };
   try {
-    const rows = entries.map((e) => [e.date, e.weightKg, e.note || '']);
+    const rows = entries.map((e) => [`'${e.date}`, e.weightKg, e.note || '']);
+    const updatedAts = entries.map((e) => e.updatedAt || 0);
     const res = await fetch(gasUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'saveBodyWeight', key: getApiKey(), rows }),
+      body: JSON.stringify({ action: 'saveBodyWeight', key: getApiKey(), rows, updatedAts }),
     });
     if (res.ok) {
       const json = await res.json();
-      return Boolean(json.ok);
+      if (json.ok) {
+        setBodyWeightPendingSync(false);
+        saveBodyWeightTombstones([]);
+        return { ok: true };
+      }
+      if (String(json.error || '').includes('Action non reconnue')) {
+        setBodyWeightPendingSync(true);
+        return { ok: false, needsScriptUpdate: true, error: json.error };
+      }
+      setBodyWeightPendingSync(true);
+      return { ok: false, error: json.error };
     }
   } catch {
     // Best-effort sync
   }
-  return false;
+  setBodyWeightPendingSync(true);
+  return { ok: false };
+}
+
+export async function syncPendingBodyWeightNow(): Promise<{
+  ok: boolean;
+  needsScriptUpdate?: boolean;
+  error?: string;
+}> {
+  return syncBodyWeightToCloud(getBodyWeightEntries());
 }
 
 export async function addBodyWeightEntry(entry: BodyWeightEntry): Promise<{
   entries: BodyWeightEntry[];
   syncedToSheet: boolean;
+  needsScriptUpdate?: boolean;
 }> {
-  const next = saveBodyWeightEntriesLocal([...getBodyWeightEntries(), entry]);
-  const syncedToSheet = await syncBodyWeightToCloud(next);
-  return { entries: next, syncedToSheet };
+  const stamped: BodyWeightEntry = {
+    ...entry,
+    date: normalizeSheetDateToIso(entry.date),
+    updatedAt: entry.updatedAt || Date.now(),
+  };
+  saveBodyWeightTombstones(getBodyWeightTombstones().filter((t) => t.date !== stamped.date));
+  const next = saveBodyWeightEntriesLocal([...getBodyWeightEntries(), stamped]);
+  const syncRes = await syncBodyWeightToCloud(next);
+  return {
+    entries: next,
+    syncedToSheet: syncRes.ok,
+    needsScriptUpdate: syncRes.needsScriptUpdate,
+  };
 }
 
 export async function deleteBodyWeightEntry(date: string): Promise<{
   entries: BodyWeightEntry[];
   syncedToSheet: boolean;
+  needsScriptUpdate?: boolean;
 }> {
-  const next = saveBodyWeightEntriesLocal(getBodyWeightEntries().filter((e) => e.date !== date));
-  const syncedToSheet = await syncBodyWeightToCloud(next);
-  return { entries: next, syncedToSheet };
+  const normDate = normalizeSheetDateToIso(date);
+  const nextTombstones = [
+    ...getBodyWeightTombstones().filter((t) => t.date !== normDate),
+    { date: normDate, deletedAt: Date.now() },
+  ];
+  saveBodyWeightTombstones(nextTombstones);
+  const next = saveBodyWeightEntriesLocal(
+    getBodyWeightEntries().filter((e) => normalizeSheetDateToIso(e.date) !== normDate)
+  );
+  const syncRes = await syncBodyWeightToCloud(next);
+  return {
+    entries: next,
+    syncedToSheet: syncRes.ok,
+    needsScriptUpdate: syncRes.needsScriptUpdate,
+  };
 }
 
 function triggerFileDownload(blob: Blob, filename: string): void {
@@ -1431,6 +1695,7 @@ export function getLastBackupIso(): string | null {
 export function exportBackupJson(): void {
   const localGuestRaw = localStorage.getItem(STORAGE_KEY_LOCAL_GUEST_SHEETS);
   const overrideRaw = localStorage.getItem(STORAGE_KEY_CUSTOM_PROGRAM_OVERRIDE);
+  const durationsRaw = localStorage.getItem(STORAGE_KEY_SESSION_DURATIONS);
 
   const payload: ExportBackupPayload = {
     version: 1,
@@ -1439,6 +1704,7 @@ export function exportBackupJson(): void {
     localGuestSheets: localGuestRaw ? JSON.parse(localGuestRaw) : null,
     customProgramOverride: overrideRaw ? JSON.parse(overrideRaw) : null,
     bodyWeightEntries: getBodyWeightEntries(),
+    sessionDurations: durationsRaw ? JSON.parse(durationsRaw) : null,
   };
 
   const dateTag = new Date().toISOString().slice(0, 10);
@@ -1468,6 +1734,14 @@ export function importBackupJson(rawText: string): { ok: boolean; msg: string } 
     }
     if (Array.isArray(parsed.bodyWeightEntries)) {
       saveBodyWeightEntriesLocal(parsed.bodyWeightEntries);
+    }
+    if (parsed.sessionDurations && typeof parsed.sessionDurations === 'object') {
+      const existingRaw = localStorage.getItem(STORAGE_KEY_SESSION_DURATIONS);
+      const existingMap: Record<string, number> = existingRaw ? JSON.parse(existingRaw) : {};
+      localStorage.setItem(
+        STORAGE_KEY_SESSION_DURATIONS,
+        JSON.stringify({ ...existingMap, ...parsed.sessionDurations })
+      );
     }
     if (typeof parsed.profileName === 'string' && parsed.profileName.trim()) {
       setProfileName(parsed.profileName.trim());

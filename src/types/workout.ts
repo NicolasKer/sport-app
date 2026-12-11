@@ -83,6 +83,9 @@ export interface ActiveWorkoutSession {
   fullTitle: string;
   isPreCreatedInSheet: boolean;
   startedAt: number;
+  isEditingHistory?: boolean;
+  originalDurationMinutes?: number | null;
+  manualDurationMinutes?: number | null;
   exercises: ActiveExerciseState[];
 }
 
@@ -96,6 +99,7 @@ export interface BodyWeightEntry {
   date: string; // YYYY-MM-DD
   weightKg: number;
   note?: string;
+  updatedAt?: number;
 }
 
 export interface ExportBackupPayload {
@@ -105,4 +109,5 @@ export interface ExportBackupPayload {
   localGuestSheets?: Record<string, string[][]> | null;
   customProgramOverride?: string[][] | null;
   bodyWeightEntries?: BodyWeightEntry[];
+  sessionDurations?: Record<string, number> | null;
 }

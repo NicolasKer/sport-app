@@ -55,7 +55,7 @@ interface WorkoutSessionViewProps {
   isCloudMode: boolean;
   isOnline: boolean;
   onUpdateSession: (updated: ActiveWorkoutSession, triggerSync?: boolean) => void;
-  onFinishWorkout: () => void;
+  onFinishWorkout: (durationMinutes?: number | null) => void;
   onExitWithoutFinishing: () => void;
 }
 
@@ -169,6 +169,7 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
   const [setErrors, setSetErrors] = useState<Record<string, string>>({});
   const [extremeConfirmKey, setExtremeConfirmKey] = useState<string | null>(null);
   const [showFinishConfirm, setShowFinishConfirm] = useState<boolean>(false);
+  const [finishDurationInput, setFinishDurationInput] = useState<string>('');
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => getSoundEnabled());
   const [wakeLockEnabled, setWakeLockEnabled] = useState<boolean>(true);
   const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
@@ -632,6 +633,25 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
       return { ...ex, exerciseNotes: notes, sets: nextSets };
     });
     onUpdateSession({ ...session, exercises: nextExercises }, syncNow);
+  };
+
+  const openFinishConfirm = () => {
+    let defaultDuration: number | null = null;
+    if (session.isEditingHistory) {
+      defaultDuration = session.manualDurationMinutes ?? session.originalDurationMinutes ?? null;
+    } else {
+      const liveElapsed = Math.max(
+        1,
+        Math.round((Date.now() - (session.startedAt || Date.now())) / 60000)
+      );
+      defaultDuration = session.originalDurationMinutes
+        ? Math.max(session.originalDurationMinutes, liveElapsed)
+        : liveElapsed;
+    }
+    setFinishDurationInput(
+      defaultDuration !== null && defaultDuration > 0 ? String(Math.round(defaultDuration)) : ''
+    );
+    setShowFinishConfirm(true);
   };
 
   const applyCardioPreset = () => {
@@ -1578,11 +1598,13 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
             marginTop: '0.25rem',
           }}
           disabled={stats.completedSets === 0}
-          onClick={() => setShowFinishConfirm(true)}
+          onClick={openFinishConfirm}
         >
           <Dumbbell size={18} />{' '}
           {stats.completedSets === 0
             ? 'Valide au moins 1 série pour enregistrer'
+            : session.isEditingHistory
+            ? `Enregistrer les modifications (${pluralize(stats.completedSets, 'série')})`
             : isCloudMode
             ? `Terminer & Synchroniser (${pluralize(stats.completedSets, 'série')})`
             : `Terminer la séance (${pluralize(stats.completedSets, 'série')})`}
@@ -1602,7 +1624,11 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
         >
           <div className="modal-sheet confirm-dialog-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2 id="finish-confirm-title">🏁 Clôturer la séance ?</h2>
+              <h2 id="finish-confirm-title">
+                {session.isEditingHistory
+                  ? '✏️ Enregistrer les modifications ?'
+                  : '🏁 Clôturer la séance ?'}
+              </h2>
               <button
                 type="button"
                 className="icon-ghost-btn"
@@ -1624,6 +1650,38 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
                 <span>Volume total</span>
                 <strong>{formatTonnageFr(stats.totalTonnage)} kg</strong>
               </div>
+              <div className="confirm-summary-row">
+                <label htmlFor="confirm-duration-input">Durée d&apos;effort (min)</label>
+                <div className="confirm-duration-wrap">
+                  <input
+                    id="confirm-duration-input"
+                    type="number"
+                    min={1}
+                    max={360}
+                    inputMode="numeric"
+                    placeholder="Ex : 75"
+                    className="confirm-duration-input"
+                    value={finishDurationInput}
+                    onChange={(e) => setFinishDurationInput(e.target.value)}
+                  />
+                  {(() => {
+                    const parsed = parseInt(finishDurationInput, 10);
+                    if (Number.isFinite(parsed) && parsed > 0) {
+                      return (
+                        <span className="confirm-duration-formatted">
+                          {formatWorkoutDuration(Math.min(360, parsed))}
+                        </span>
+                      );
+                    }
+                    return null;
+                  })()}
+                </div>
+              </div>
+              {session.isEditingHistory && session.originalDurationMinutes && (
+                <div className="confirm-duration-note">
+                  Durée d&apos;origine conservée : {formatWorkoutDuration(session.originalDurationMinutes)} (modifiable)
+                </div>
+              )}
               <div className="confirm-summary-row">
                 <span>Destination</span>
                 <strong>
@@ -1657,13 +1715,23 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
                 className="primary-validate-btn"
                 style={{ flex: 1, marginTop: 0 }}
                 onClick={() => {
+                  const trimmed = finishDurationInput.trim();
+                  const parsed = parseInt(trimmed, 10);
+                  let resolvedDuration: number | null | undefined;
+                  if (trimmed !== '' && Number.isFinite(parsed) && parsed > 0) {
+                    resolvedDuration = Math.min(360, Math.max(1, parsed));
+                  } else if (session.isEditingHistory) {
+                    resolvedDuration = session.originalDurationMinutes ?? null;
+                  } else {
+                    resolvedDuration = undefined;
+                  }
                   setShowFinishConfirm(false);
                   try {
                     confetti({ particleCount: 120, spread: 90, origin: { y: 0.6 } });
                   } catch {
                     // Ignore
                   }
-                  onFinishWorkout();
+                  onFinishWorkout(resolvedDuration);
                 }}
               >
                 <CheckCircle2 size={18} />

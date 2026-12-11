@@ -28,6 +28,8 @@ import {
   getBodyWeightEntries,
   getOfflineQueue,
   getProfileName,
+  getSessionDuration,
+  isBodyWeightPendingSync,
   loadActiveSessionDraft,
   ParsedSheetData,
   processMagicPairingLink,
@@ -35,6 +37,7 @@ import {
   saveProgramTemplates,
   saveSessionDuration,
   syncBatchOperations,
+  syncPendingBodyWeightNow,
 } from './services/sheetsApi';
 import {
   ActiveWorkoutSession,
@@ -95,6 +98,10 @@ export const App: React.FC = () => {
   const [isSavingProgram, setIsSavingProgram] = useState<boolean>(false);
   const [bodyWeightEntries, setBodyWeightEntries] = useState<BodyWeightEntry[]>(() =>
     getBodyWeightEntries()
+  );
+  const [bodyWeightNeedsScriptUpdate, setBodyWeightNeedsScriptUpdate] = useState<boolean>(false);
+  const [bodyWeightPendingSync, setBodyWeightPendingSync] = useState<boolean>(() =>
+    isBodyWeightPendingSync()
   );
   const deferredInstallPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
   const [canInstallApp, setCanInstallApp] = useState<boolean>(false);
@@ -192,6 +199,10 @@ export const App: React.FC = () => {
       const data = await fetchSheetData();
       setSheetData(data);
       setBodyWeightEntries(getBodyWeightEntries());
+      setBodyWeightNeedsScriptUpdate(Boolean(data.bodyWeightNeedsScriptUpdate));
+      setBodyWeightPendingSync(
+        Boolean(data.bodyWeightPendingSync ?? isBodyWeightPendingSync())
+      );
       setSyncStatusText(
         data.source === 'gsheets-plugin'
           ? 'Sheet Live'
@@ -222,7 +233,11 @@ export const App: React.FC = () => {
     rows: JournalRow[];
   }) => {
     if (!sheetData) return;
-    const session = buildWorkoutSession(sheetData, pre.sessionName, pre.date, pre.rows);
+    const base = buildWorkoutSession(sheetData, pre.sessionName, pre.date, pre.rows);
+    const session: ActiveWorkoutSession = {
+      ...base,
+      originalDurationMinutes: getSessionDuration(pre.date, pre.sessionName),
+    };
     setActiveSession(session);
     saveActiveSessionDraft(session);
   };
@@ -233,12 +248,16 @@ export const App: React.FC = () => {
     const matchingPre = sheetData.preCreatedSessions.find(
       (p) => p.date === selectedDate && p.sessionName === sessionId
     );
-    const session = buildWorkoutSession(
+    const base = buildWorkoutSession(
       sheetData,
       sessionId,
       selectedDate,
       matchingPre?.rows
     );
+    const session: ActiveWorkoutSession = {
+      ...base,
+      originalDurationMinutes: getSessionDuration(selectedDate, sessionId),
+    };
     setActiveSession(session);
     saveActiveSessionDraft(session);
   };
@@ -300,17 +319,39 @@ export const App: React.FC = () => {
   const handleAddBodyWeight = async (entry: BodyWeightEntry) => {
     const res = await addBodyWeightEntry(entry);
     setBodyWeightEntries(res.entries);
-    showToast(
-      res.syncedToSheet
-        ? `⚖️ Pesée (${formatWeightFr(entry.weightKg)} kg) enregistrée dans ton Sheet !`
-        : `⚖️ Pesée (${formatWeightFr(entry.weightKg)} kg) enregistrée !`
-    );
+    setBodyWeightNeedsScriptUpdate(Boolean(res.needsScriptUpdate));
+    setBodyWeightPendingSync(Boolean(getAppsScriptUrl()) && !res.syncedToSheet);
+    if (res.needsScriptUpdate) {
+      showToast('⚠️ Pesée sauvée localement — mets à jour Code.gs dans Paramètres pour la synchro Cloud.');
+    } else {
+      showToast(
+        res.syncedToSheet
+          ? `⚖️ Pesée (${formatWeightFr(entry.weightKg)} kg) synchronisée dans ton Sheet !`
+          : `⚖️ Pesée (${formatWeightFr(entry.weightKg)} kg) enregistrée !`
+      );
+    }
   };
 
   const handleDeleteBodyWeight = async (date: string) => {
     const res = await deleteBodyWeightEntry(date);
     setBodyWeightEntries(res.entries);
+    setBodyWeightNeedsScriptUpdate(Boolean(res.needsScriptUpdate));
+    setBodyWeightPendingSync(Boolean(getAppsScriptUrl()) && !res.syncedToSheet);
     showToast(`Pesée du ${formatDateFr(date)} supprimée.`);
+  };
+
+  const handleRetryBodyWeightSync = async () => {
+    const res = await syncPendingBodyWeightNow();
+    setBodyWeightNeedsScriptUpdate(Boolean(res.needsScriptUpdate));
+    setBodyWeightPendingSync(isBodyWeightPendingSync());
+    if (res.ok) {
+      showToast('☁️ Tes pesées sont maintenant synchronisées avec ton Google Sheet !');
+      await loadData();
+    } else if (res.needsScriptUpdate) {
+      showToast('⚠️ Mets à jour Code.gs dans Paramètres pour activer la synchro Poids.');
+    } else {
+      showToast('Impossible de synchroniser les pesées pour le moment.');
+    }
   };
 
   const getLastSheetRowNumber = () => {
@@ -344,7 +385,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleFinishWorkout = async () => {
+  const handleFinishWorkout = async (overrideDurationMinutes?: number | null) => {
     if (!activeSession) return;
     const anyExplicitlyCompleted = activeSession.exercises.some((ex) =>
       ex.sets.some((s) => s.completed)
@@ -360,11 +401,28 @@ export const App: React.FC = () => {
     const res = await syncBatchOperations(ops);
     setIsSyncing(false);
 
-    // Compute workout summary stats before closing activeSession
-    const durationMinutes = Math.max(
-      1,
-      Math.round((Date.now() - (activeSession.startedAt || Date.now())) / 60000)
-    );
+    // Resolve workout duration: preserve original when editing history unless user explicitly changes it
+    const existingDuration =
+      activeSession.originalDurationMinutes ??
+      getSessionDuration(activeSession.date, activeSession.sessionName);
+    let durationMinutes: number | null;
+    if (
+      typeof overrideDurationMinutes === 'number' &&
+      Number.isFinite(overrideDurationMinutes) &&
+      overrideDurationMinutes > 0
+    ) {
+      durationMinutes = Math.min(360, Math.max(1, Math.round(overrideDurationMinutes)));
+    } else if (overrideDurationMinutes === null) {
+      durationMinutes = null;
+    } else if (activeSession.isEditingHistory) {
+      durationMinutes = existingDuration ?? null;
+    } else {
+      const liveElapsed = Math.max(
+        1,
+        Math.round((Date.now() - (activeSession.startedAt || Date.now())) / 60000)
+      );
+      durationMinutes = existingDuration ? Math.max(existingDuration, liveElapsed) : liveElapsed;
+    }
     let totalSets = 0;
     let totalTonnage = 0;
     const validatedPaliers: string[] = [];
@@ -429,7 +487,9 @@ export const App: React.FC = () => {
 
     saveActiveSessionDraft(null);
     setActiveSession(null);
-    saveSessionDuration(activeSession.date, activeSession.sessionName, durationMinutes);
+    if (durationMinutes !== null && durationMinutes > 0) {
+      saveSessionDuration(activeSession.date, activeSession.sessionName, durationMinutes);
+    }
     const exercisesCount = sessionToSync.exercises.filter((ex) =>
       ex.sets.some((s) => s.completed)
     ).length;
@@ -459,7 +519,14 @@ export const App: React.FC = () => {
 
   const handleEditHistorySession = (date: string, sessionName: string, rows: JournalRow[]) => {
     if (!sheetData) return;
-    const session = buildWorkoutSession(sheetData, sessionName, date, rows);
+    const base = buildWorkoutSession(sheetData, sessionName, date, rows);
+    const existingDuration = getSessionDuration(date, sessionName);
+    const session: ActiveWorkoutSession = {
+      ...base,
+      isEditingHistory: true,
+      originalDurationMinutes: existingDuration,
+      manualDurationMinutes: existingDuration,
+    };
     setActiveSession(session);
     saveActiveSessionDraft(session);
   };
@@ -1006,10 +1073,14 @@ export const App: React.FC = () => {
               bodyWeightEntries={bodyWeightEntries}
               profileName={profileName}
               isCloudMode={isCloudMode}
+              bodyWeightNeedsScriptUpdate={bodyWeightNeedsScriptUpdate}
+              bodyWeightPendingSync={bodyWeightPendingSync}
               onEditSession={handleEditHistorySession}
               onDeleteSession={handleDeleteHistorySession}
               onAddBodyWeight={handleAddBodyWeight}
               onDeleteBodyWeight={handleDeleteBodyWeight}
+              onRetryBodyWeightSync={handleRetryBodyWeightSync}
+              onOpenSettings={() => setIsSettingsOpen(true)}
               onNotify={(msg) => showToast(msg)}
             />
           )

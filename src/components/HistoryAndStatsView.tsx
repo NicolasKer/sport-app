@@ -20,10 +20,14 @@ interface HistoryAndStatsViewProps {
   bodyWeightEntries: BodyWeightEntry[];
   profileName?: string;
   isCloudMode: boolean;
+  bodyWeightNeedsScriptUpdate?: boolean;
+  bodyWeightPendingSync?: boolean;
   onEditSession: (date: string, sessionName: string, rows: JournalRow[]) => void;
   onDeleteSession: (date: string, sessionName: string, rows: JournalRow[]) => void;
   onAddBodyWeight: (entry: BodyWeightEntry) => void;
   onDeleteBodyWeight: (date: string) => void;
+  onRetryBodyWeightSync?: () => void;
+  onOpenSettings?: () => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -33,10 +37,14 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
   bodyWeightEntries,
   profileName,
   isCloudMode,
+  bodyWeightNeedsScriptUpdate,
+  bodyWeightPendingSync,
   onEditSession,
   onDeleteSession,
   onAddBodyWeight,
   onDeleteBodyWeight,
+  onRetryBodyWeightSync,
+  onOpenSettings,
   onNotify,
 }) => {
   const [selectedExerciseName, setSelectedExerciseName] = useState<string | null>(null);
@@ -255,8 +263,13 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
 
       <BodyWeightTracker
         entries={bodyWeightEntries}
+        isCloudMode={isCloudMode}
+        needsScriptUpdate={bodyWeightNeedsScriptUpdate}
+        pendingSync={bodyWeightPendingSync}
         onAddEntry={onAddBodyWeight}
         onDeleteEntry={onDeleteBodyWeight}
+        onRetrySync={onRetryBodyWeightSync}
+        onOpenSettings={onOpenSettings}
       />
 
       <section className="pr-section" style={{ marginBottom: '1.25rem' }}>
