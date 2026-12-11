@@ -9,6 +9,7 @@ interface PastSessionSummary {
   sessionName: string;
   totalTonnage: number;
   totalSets: number;
+  durationMinutes?: number | null;
 }
 
 interface ConsistencyCalendarProps {
@@ -199,7 +200,8 @@ export const ConsistencyCalendar: React.FC<ConsistencyCalendarProps> = ({ pastSe
         {selectedDayIso && selectedDaySessions.length > 0 && (
           <div className="calendar-day-detail">
             {selectedDaySessions.map((s, idx) => {
-              const durationMins = getSessionDuration(selectedDayIso, s.sessionName);
+              const durationMins =
+                s.durationMinutes ?? getSessionDuration(selectedDayIso, s.sessionName);
               return (
                 <div key={idx} className="calendar-detail-row">
                   <strong>

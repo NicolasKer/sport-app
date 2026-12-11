@@ -395,13 +395,7 @@ export const App: React.FC = () => {
       return;
     }
 
-    setIsSyncing(true);
-    const sessionToSync: ActiveWorkoutSession = activeSession;
-    const ops = buildBatchOperationsForSession(sessionToSync, getLastSheetRowNumber());
-    const res = await syncBatchOperations(ops);
-    setIsSyncing(false);
-
-    // Resolve workout duration: preserve original when editing history unless user explicitly changes it
+    // Resolve workout duration BEFORE building batch operations so Col N is synced alongside sets
     const existingDuration =
       activeSession.originalDurationMinutes ??
       getSessionDuration(activeSession.date, activeSession.sessionName);
@@ -423,6 +417,17 @@ export const App: React.FC = () => {
       );
       durationMinutes = existingDuration ? Math.max(existingDuration, liveElapsed) : liveElapsed;
     }
+
+    setIsSyncing(true);
+    const sessionToSync: ActiveWorkoutSession = activeSession;
+    const ops = buildBatchOperationsForSession(
+      sessionToSync,
+      getLastSheetRowNumber(),
+      true,
+      durationMinutes
+    );
+    const res = await syncBatchOperations(ops);
+    setIsSyncing(false);
     let totalSets = 0;
     let totalTonnage = 0;
     const validatedPaliers: string[] = [];
@@ -520,7 +525,8 @@ export const App: React.FC = () => {
   const handleEditHistorySession = (date: string, sessionName: string, rows: JournalRow[]) => {
     if (!sheetData) return;
     const base = buildWorkoutSession(sheetData, sessionName, date, rows);
-    const existingDuration = getSessionDuration(date, sessionName);
+    const cloudDur = rows.find((r) => r.durationMinutes && r.durationMinutes > 0)?.durationMinutes;
+    const existingDuration = cloudDur ?? getSessionDuration(date, sessionName);
     const session: ActiveWorkoutSession = {
       ...base,
       isEditingHistory: true,

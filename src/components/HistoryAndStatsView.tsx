@@ -68,6 +68,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
         sessionName: string;
         totalTonnage: number;
         totalSets: number;
+        durationMinutes: number | null;
         validatedPaliers: string[];
         exercises: Map<string, JournalRow[]>;
         allRows: JournalRow[];
@@ -89,6 +90,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
           sessionName: r.sessionName,
           totalTonnage: 0,
           totalSets: 0,
+          durationMinutes: null,
           validatedPaliers: [],
           exercises: new Map(),
           allRows: [],
@@ -98,6 +100,9 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
       g.allRows.push(r);
       g.totalSets += 1;
       g.totalTonnage += (r.weightKg || 0) * (r.reps || 0);
+      if (r.durationMinutes && r.durationMinutes > 0) {
+        g.durationMinutes = r.durationMinutes;
+      }
       if (r.levelValidated && !g.validatedPaliers.includes(r.exercise)) {
         g.validatedPaliers.push(r.exercise);
       }
@@ -237,7 +242,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
         {
           sessionName: sess.sessionName,
           date: sess.date,
-          durationMinutes: getSessionDuration(sess.date, sess.sessionName),
+          durationMinutes: sess.durationMinutes ?? getSessionDuration(sess.date, sess.sessionName),
           exercisesCount: sess.exercises.size,
           totalSets: sess.totalSets,
           totalTonnage: Math.round(sess.totalTonnage * 10) / 10,
@@ -427,7 +432,8 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
             pastSessions.map((sess) => {
             const sessKey = `${sess.date}_${sess.sessionName}`;
             const isConfirmingDelete = confirmDeleteKey === sessKey;
-            const durationMins = getSessionDuration(sess.date, sess.sessionName);
+            const durationMins =
+              sess.durationMinutes ?? getSessionDuration(sess.date, sess.sessionName);
 
             return (
               <article key={sessKey} className="history-session-card">

@@ -263,10 +263,11 @@ export function applyOperationsToRawSheets(
 
   for (const op of ops) {
     if (op.op === 'write' && Array.isArray(op.data) && op.data[0]) {
-      // e.g. "'Journal d'entraînement'!B101:M101"
-      const m = op.range.match(/!B(\d+):M(\d+)/i);
+      // e.g. "'Journal d'entraînement'!B101:M101" or "B101:N101"
+      const m = op.range.match(/!B(\d+):([MN])(\d+)/i);
       if (m) {
         const rowNum = parseInt(m[1], 10);
+        const endCol = m[2].toUpperCase();
         const idx = rowNum - 1;
         while (journal.length <= idx) {
           journal.push([]);
@@ -281,7 +282,27 @@ export function applyOperationsToRawSheets(
           }
           return s.startsWith("'") ? s.slice(1) : s;
         });
-        journal[idx] = ['', ...rowVals];
+        if (endCol === 'M' && journal[idx][13] !== undefined) {
+          const existingN = journal[idx][13];
+          journal[idx] = ['', ...rowVals, existingN];
+        } else {
+          journal[idx] = ['', ...rowVals];
+        }
+        continue;
+      }
+
+      // Single-cell Column N duration/header write (e.g. "'Journal d'entraînement'!N4:N4" or "N12:N12")
+      const nMatch = op.range.match(/!N(\d+):N(\d+)/i);
+      if (nMatch) {
+        const rowNum = parseInt(nMatch[1], 10);
+        const idx = rowNum - 1;
+        while (journal.length <= idx) {
+          journal.push([]);
+        }
+        while (journal[idx].length < 14) {
+          journal[idx].push('');
+        }
+        journal[idx][13] = String(op.data[0][0] ?? '');
       }
     } else if (op.op === 'append' && Array.isArray(op.data)) {
       for (const row of op.data) {
@@ -483,6 +504,10 @@ export function parseSheetsPayload(rawSheets: Record<string, string[][]>, source
       : (weightKg || 0) * (reps || 0);
     const levelValidated = String(r[11] || '').trim().toLowerCase() === 'oui';
     const notes = String(r[12] || '').trim();
+    const durStr = String(r[13] || '').trim().replace(',', '.');
+    const durationVal = durStr !== '' ? Number(durStr) : NaN;
+    const durationMinutes =
+      Number.isFinite(durationVal) && durationVal > 0 ? Math.round(durationVal) : null;
 
     journalRows.push({
       sheetRowNumber: i + 1, // 1-based row index in Google Sheet
@@ -498,7 +523,30 @@ export function parseSheetsPayload(rawSheets: Record<string, string[][]>, source
       tonnage,
       levelValidated,
       notes,
+      durationMinutes,
     });
+  }
+
+  // Sync non-null durations from Sheet rows into local duration cache so Cloud values win across devices
+  if (typeof localStorage !== 'undefined') {
+    const cloudDurations: Record<string, number> = {};
+    for (const jr of journalRows) {
+      if (jr.durationMinutes && jr.durationMinutes > 0 && jr.date && jr.sessionName) {
+        cloudDurations[`${jr.date}__${jr.sessionName}`] = jr.durationMinutes;
+      }
+    }
+    if (Object.keys(cloudDurations).length > 0) {
+      try {
+        const existingRaw = localStorage.getItem(STORAGE_KEY_SESSION_DURATIONS);
+        const existingMap: Record<string, number> = existingRaw ? JSON.parse(existingRaw) : {};
+        localStorage.setItem(
+          STORAGE_KEY_SESSION_DURATIONS,
+          JSON.stringify({ ...existingMap, ...cloudDurations })
+        );
+      } catch {
+        // Ignore storage quota issues
+      }
+    }
   }
 
   // 3. Identify pre-created sessions (only sessions where NO exercise has been filled yet, or dated today/future)
@@ -598,15 +646,37 @@ export async function fetchSheetData(): Promise<ParsedSheetData> {
       }
 
       if (json && json.ok && json.sheets) {
-        localStorage.setItem(STORAGE_KEY_SHEETS_CACHE, JSON.stringify(json.sheets));
-        saveSheetMeta(json.sheetName, json.sheetUrl);
+        let rawSheets = json.sheets as Record<string, string[][]>;
         const bwSync = await reconcileBodyWeightWithSheet(
-          Array.isArray(json.sheets['Suivi Poids']) ? json.sheets['Suivi Poids'] : []
+          Array.isArray(rawSheets['Suivi Poids']) ? rawSheets['Suivi Poids'] : []
         );
-        const parsed = parseSheetsPayload(
-          applyProgramOverrideIfPresent(json.sheets),
+        let parsed = parseSheetsPayload(
+          applyProgramOverrideIfPresent(rawSheets),
           'apps-script'
         );
+
+        // Soft-migrate existing local session durations (from device A) into Cloud Column N if missing
+        const localDurations = getAllSessionDurations();
+        const hasHeaderN4 =
+          String(rawSheets["Journal d'entraînement"]?.[3]?.[13] || '').trim() !== '';
+        const durationMigrationOps = buildDurationMigrationOperations(
+          parsed.journalRows,
+          localDurations,
+          hasHeaderN4
+        );
+        if (durationMigrationOps.length > 0) {
+          const migRes = await syncBatchOperations(durationMigrationOps);
+          if (migRes.ok) {
+            rawSheets = applyOperationsToRawSheets(rawSheets, durationMigrationOps);
+            parsed = parseSheetsPayload(
+              applyProgramOverrideIfPresent(rawSheets),
+              'apps-script'
+            );
+          }
+        }
+
+        localStorage.setItem(STORAGE_KEY_SHEETS_CACHE, JSON.stringify(rawSheets));
+        saveSheetMeta(json.sheetName, json.sheetUrl);
         parsed.bodyWeightNeedsScriptUpdate = bwSync.needsScriptUpdate;
         parsed.bodyWeightPendingSync = bwSync.pendingSync;
         return parsed;
@@ -981,21 +1051,82 @@ export function buildDeleteSessionOperations(rows: JournalRow[]): BatchOperation
     if (!r.sheetRowNumber) continue;
     ops.push({
       op: 'write',
-      range: `'Journal d'entraînement'!B${r.sheetRowNumber}:M${r.sheetRowNumber}`,
-      data: [['', '', '', '', '', '', '', '', '', '', '', '']],
+      range: `'Journal d'entraînement'!B${r.sheetRowNumber}:N${r.sheetRowNumber}`,
+      data: [['', '', '', '', '', '', '', '', '', '', '', '', '']],
     });
   }
+  return ops;
+}
+
+export function buildDurationMigrationOperations(
+  journalRows: JournalRow[],
+  localDurations: Record<string, number>,
+  hasHeaderN4: boolean
+): BatchOperation[] {
+  const ops: BatchOperation[] = [];
+  const groups = new Map<string, JournalRow[]>();
+
+  for (const r of journalRows) {
+    if (!r.date || !r.sessionName || !r.sheetRowNumber) continue;
+    const isFilled =
+      (r.weightKg !== null && r.weightKg > 0) ||
+      (r.reps !== null && r.reps > 0) ||
+      r.feeling !== '' ||
+      r.notes !== '';
+    if (!isFilled) continue;
+    const key = `${r.date}__${r.sessionName}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(r);
+  }
+
+  for (const [key, rows] of groups) {
+    const localDur = localDurations[key];
+    if (!localDur || localDur <= 0) continue;
+    const alreadyHasCloudDur = rows.some((r) => r.durationMinutes && r.durationMinutes > 0);
+    if (alreadyHasCloudDur) continue;
+    const firstRowNum = rows[0]?.sheetRowNumber;
+    if (!firstRowNum) continue;
+    ops.push({
+      op: 'write',
+      range: `'Journal d'entraînement'!N${firstRowNum}:N${firstRowNum}`,
+      data: [[Math.round(localDur)]],
+    });
+  }
+
+  if (ops.length > 0 && !hasHeaderN4) {
+    ops.unshift({
+      op: 'write',
+      range: `'Journal d'entraînement'!N4:N4`,
+      data: [['Durée (min)']],
+    });
+  }
+
   return ops;
 }
 
 export function buildBatchOperationsForSession(
   session: ActiveWorkoutSession,
   lastSheetRowNumber = 125,
-  includeAppends = true
+  includeAppends = true,
+  durationMinutes?: number | null
 ): BatchOperation[] {
   const ops: BatchOperation[] = [];
   const appendRows: (string | number)[][] = [];
   let nextAppendRowNum = Math.max(5, lastSheetRowNumber + 1);
+  const resolvedDuration =
+    typeof durationMinutes === 'number' && Number.isFinite(durationMinutes) && durationMinutes > 0
+      ? Math.round(durationMinutes)
+      : null;
+  const includeColN = includeAppends || resolvedDuration !== null;
+  let wroteDuration = false;
+
+  if (resolvedDuration !== null && includeAppends) {
+    ops.push({
+      op: 'write',
+      range: `'Journal d'entraînement'!N4:N4`,
+      data: [['Durée (min)']],
+    });
+  }
 
   for (const ex of session.exercises) {
     ex.sets.forEach((s, idx) => {
@@ -1004,7 +1135,7 @@ export function buildBatchOperationsForSession(
         const formulaOrZero = ex.isCardio ? '' : `=F${s.sheetRowNumber}*G${s.sheetRowNumber}`;
         ops.push({
           op: 'write',
-          range: `'Journal d'entraînement'!B${s.sheetRowNumber}:M${s.sheetRowNumber}`,
+          range: `'Journal d'entraînement'!B${s.sheetRowNumber}:${includeColN ? 'N' : 'M'}${s.sheetRowNumber}`,
           data: [
             [
               session.date,
@@ -1019,6 +1150,7 @@ export function buildBatchOperationsForSession(
               formulaOrZero,
               '',
               '',
+              ...(includeColN ? [''] : []),
             ],
           ],
         });
@@ -1035,6 +1167,11 @@ export function buildBatchOperationsForSession(
       const isLastSet = idx === ex.sets.length - 1;
       const palierStr = (isFirstSet || isLastSet) && ex.levelValidated ? 'Oui' : '';
       const noteStr = s.notes || (isFirstSet ? ex.exerciseNotes : '');
+      let durationCell: string | number = '';
+      if (includeColN && resolvedDuration !== null && !wroteDuration) {
+        durationCell = resolvedDuration;
+        wroteDuration = true;
+      }
 
       if (s.sheetRowNumber) {
         const formulaOrZero = ex.isCardio
@@ -1054,11 +1191,12 @@ export function buildBatchOperationsForSession(
           formulaOrZero,                               // Col K: Tonnage formula preserved
           palierStr,                                   // Col L: Validation Palier
           noteStr,                                     // Col M: Remarques
+          ...(includeColN ? [durationCell] : []),      // Col N: Durée (min) on first row
         ];
 
         ops.push({
           op: 'write',
-          range: `'Journal d'entraînement'!B${s.sheetRowNumber}:M${s.sheetRowNumber}`,
+          range: `'Journal d'entraînement'!B${s.sheetRowNumber}:${includeColN ? 'N' : 'M'}${s.sheetRowNumber}`,
           data: [rowValues],
         });
       } else if (includeAppends) {
@@ -1077,6 +1215,7 @@ export function buildBatchOperationsForSession(
           formulaOrEmpty,
           palierStr,
           noteStr,
+          durationCell,
         ];
         appendRows.push(rowValues);
       }
@@ -1086,7 +1225,7 @@ export function buildBatchOperationsForSession(
   if (includeAppends && appendRows.length > 0) {
     ops.push({
       op: 'append',
-      range: `'Journal d'entraînement'!B4:M4`,
+      range: `'Journal d'entraînement'!B4:N4`,
       data: appendRows,
     });
   }
@@ -1774,6 +1913,7 @@ export function exportJournalCsv(journalRows: JournalRow[]): void {
     'Tonnage',
     'Validation Palier',
     'Remarques',
+    'Durée (min)',
   ];
 
   const lines = [
@@ -1792,6 +1932,7 @@ export function exportJournalCsv(journalRows: JournalRow[]): void {
         r.tonnage,
         r.levelValidated ? 'Oui' : '',
         r.notes,
+        r.durationMinutes ?? '',
       ]
         .map(escapeCsv)
         .join(';')
@@ -1803,6 +1944,17 @@ export function exportJournalCsv(journalRows: JournalRow[]): void {
     type: 'text/csv;charset=utf-8;',
   });
   triggerFileDownload(blob, `ironpulse-journal-${dateTag}.csv`);
+}
+
+export function getAllSessionDurations(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SESSION_DURATIONS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 export function saveSessionDuration(date: string, sessionName: string, durationMinutes: number): void {

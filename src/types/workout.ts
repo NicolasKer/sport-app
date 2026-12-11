@@ -15,6 +15,7 @@ export interface JournalRow {
   tonnage: number;      // Col K (weight * reps)
   levelValidated: boolean; // Col L ('Oui' or '')
   notes: string;        // Col M (Remarques)
+  durationMinutes?: number | null; // Col N (Durée en minutes)
 }
 
 export interface ProgramExercise {
