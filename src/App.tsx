@@ -57,6 +57,7 @@ import { ProgramEditorModal } from './components/ProgramEditorModal';
 import { ShareAppModal } from './components/ShareAppModal';
 import { normalizeExerciseKey } from './services/sheetsApi';
 import { formatDateFr, formatWeightFr, isDurationExercise, pluralize } from './utils/formatters';
+import { computeDaysSinceLastWorkout } from './utils/autoregulation';
 import { estimateTemplateDurationMinutes } from './utils/workoutEstimator';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -576,7 +577,14 @@ export const App: React.FC = () => {
 
   // Compute rotation recommendation and recent 7-day sessions (must be above early return!)
   const rotationInfo = React.useMemo(() => {
-    if (!sheetData) return { nextRecommendedId: 'Upper', lastSession: null, recentSessionsCount: 0 };
+    if (!sheetData) {
+      return {
+        nextRecommendedId: 'Upper',
+        lastSession: null,
+        recentSessionsCount: 0,
+        daysSinceLastWorkout: null as number | null,
+      };
+    }
     const filledRows = sheetData.journalRows.filter(
       (r) => (r.weightKg && r.weightKg > 0) || (r.reps && r.reps > 0) || r.notes !== ''
     );
@@ -609,9 +617,13 @@ export const App: React.FC = () => {
     cutoff.setDate(cutoff.getDate() - 7);
     const cutoffIso = cutoff.toISOString().slice(0, 10);
     const recentSessionsCount = uniqueSessions.filter((s) => s.date >= cutoffIso).length;
+    const daysSinceLastWorkout = computeDaysSinceLastWorkout(
+      lastSession?.date ?? null,
+      selectedDate
+    );
 
-    return { nextRecommendedId, lastSession, recentSessionsCount };
-  }, [sheetData]);
+    return { nextRecommendedId, lastSession, recentSessionsCount, daysSinceLastWorkout };
+  }, [sheetData, selectedDate]);
 
   const hasCloudConfigured = Boolean(getAppsScriptUrl());
   const isCloudMode = hasCloudConfigured;
@@ -628,6 +640,7 @@ export const App: React.FC = () => {
           isSyncing={isSyncing}
           isCloudMode={isCloudMode}
           isOnline={isOnline}
+          daysSinceLastWorkout={rotationInfo.daysSinceLastWorkout}
           onUpdateSession={handleUpdateActiveSession}
           onFinishWorkout={handleFinishWorkout}
           onExitWithoutFinishing={() => {
@@ -1118,6 +1131,7 @@ export const App: React.FC = () => {
         dataSource={sheetData?.source || 'local-guest'}
         offlineQueueCount={offlineCount}
         journalRows={sheetData?.journalRows || []}
+        bodyWeightCount={bodyWeightEntries.length}
         canInstallApp={canInstallApp}
         isInstallingApp={isInstallingApp}
         isOnline={isOnline}

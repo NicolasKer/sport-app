@@ -75,6 +75,12 @@ export interface ActiveExerciseState {
     setsText: string;
     lastNotes: string;
     perSetHistory: { weightKg: number; reps: number; feeling: Feeling }[];
+    autoregulation?: {
+      action: 'increase' | 'consolidate' | 'maintain';
+      deltaKg: number;
+      reason: string;
+    } | null;
+    plateauSessionsCount?: number;
   };
 }
 

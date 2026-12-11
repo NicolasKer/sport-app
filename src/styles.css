@@ -3191,6 +3191,150 @@ dialog::backdrop {
   color: #6ee7b7;
 }
 
+/* ==================== #7 VERSION & DIAGNOSTIC FOOTER ==================== */
+.settings-diag-footer {
+  margin-top: 0.85rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.settings-diag-meta {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.settings-diag-meta code {
+  color: #67e8f9;
+  font-weight: 700;
+}
+
+.settings-diag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.settings-diag-preview {
+  margin: 0;
+  padding: 0.6rem 0.7rem;
+  border-radius: 9px;
+  background: rgba(9, 13, 22, 0.85);
+  border: 1px solid var(--border-subtle);
+  color: #cbd5e1;
+  font-size: 0.7rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+
+/* ==================== #1 AUTOREGULATION & #5 PLATEAU / REPRISE ==================== */
+.overload-badge.consolidate {
+  background: rgba(6, 182, 212, 0.14);
+  border-color: rgba(6, 182, 212, 0.4);
+  color: #67e8f9;
+}
+
+.autoreg-reason {
+  margin-top: 0.35rem;
+  font-size: 0.76rem;
+  line-height: 1.38;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.plateau-chip-btn {
+  margin-top: 0.45rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.42rem 0.65rem;
+  min-height: 36px !important;
+  border-radius: 9px;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fde68a;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.plateau-chip-btn:hover {
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.reprise-banner {
+  margin-bottom: 0.85rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.14), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(6, 182, 212, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.reprise-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.reprise-banner-text strong {
+  font-size: 0.84rem;
+  color: #67e8f9;
+}
+
+.reprise-banner-text span {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.38;
+}
+
+.reprise-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.reprise-action-btn {
+  min-height: 38px !important;
+  padding: 0.42rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid rgba(6, 182, 212, 0.48);
+  background: rgba(6, 182, 212, 0.2);
+  color: #ecfeff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.reprise-action-btn.revert {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: rgba(16, 185, 129, 0.18);
+  color: #d1fae5;
+}
+
+.reprise-dismiss-btn {
+  min-height: 38px !important;
+  padding: 0.4rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+
 
 
 

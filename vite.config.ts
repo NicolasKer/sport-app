@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { exec } from 'node:child_process';
+import { exec, execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
@@ -8,6 +8,27 @@ import path from 'node:path';
 
 const execAsync = promisify(exec);
 const SPREADSHEET_ID = process.env.GSHEETS_SPREADSHEET_ID || '';
+
+function readBuildMetadata() {
+  let appVersion = '1.0.0';
+  try {
+    const pkgRaw = fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8');
+    const pkg = JSON.parse(pkgRaw) as { version?: string };
+    if (pkg.version) appVersion = pkg.version;
+  } catch {
+    // Fallback to default version
+  }
+  let gitCommit = 'dev';
+  try {
+    gitCommit = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim() || 'dev';
+  } catch {
+    // Fallback when git metadata is unavailable
+  }
+  const buildDate = `${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  return { appVersion, gitCommit, buildDate };
+}
+
+const BUILD_META = readBuildMetadata();
 
 function parseReadAllOutput(stdout: string) {
   const parts = stdout.split(/--- (.+?) ---\r?\n/);
@@ -25,6 +46,11 @@ function parseReadAllOutput(stdout: string) {
 
 export default defineConfig({
   base: './',
+  define: {
+    __APP_VERSION__: JSON.stringify(BUILD_META.appVersion),
+    __APP_COMMIT__: JSON.stringify(BUILD_META.gitCommit),
+    __APP_BUILD_DATE__: JSON.stringify(BUILD_META.buildDate),
+  },
   plugins: [
     react(),
     {

@@ -39,6 +39,7 @@ import {
   setProfileName,
 } from '../services/sheetsApi';
 import { JournalRow } from '../types/workout';
+import { buildAnonymizedDiagnostic } from '../utils/diagnostic';
 import { formatDateFr } from '../utils/formatters';
 
 interface SettingsModalProps {
@@ -46,6 +47,7 @@ interface SettingsModalProps {
   dataSource: 'gsheets-plugin' | 'apps-script' | 'local-guest' | 'local-cache';
   offlineQueueCount: number;
   journalRows: JournalRow[];
+  bodyWeightCount: number;
   canInstallApp: boolean;
   isInstallingApp: boolean;
   isOnline: boolean;
@@ -155,6 +157,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   dataSource,
   offlineQueueCount,
   journalRows,
+  bodyWeightCount,
   canInstallApp,
   isInstallingApp,
   isOnline,
@@ -179,6 +182,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isTesting, setIsTesting] = useState<boolean>(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [lastBackupIso, setLastBackupIso] = useState<string | null>(() => getLastBackupIso());
+  const [copiedDiag, setCopiedDiag] = useState<boolean>(false);
+  const [showDiagPreview, setShowDiagPreview] = useState<boolean>(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -189,6 +194,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTestResult(null);
       setShowQrCode(false);
       setBackupNotice(null);
+      setCopiedDiag(false);
+      setShowDiagPreview(false);
       setLastBackupIso(getLastBackupIso());
     }
   }, [isOpen]);
@@ -223,6 +230,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const sheetMeta = getSheetMeta();
   const hasCloudConfigured = Boolean(getAppsScriptUrl());
+
+  const uniqueSessionsCount = (() => {
+    const seen = new Set<string>();
+    for (const r of journalRows) {
+      if ((r.weightKg && r.weightKg > 0) || (r.reps && r.reps > 0) || r.notes !== '') {
+        seen.add(`${r.date}__${r.sessionName}`);
+      }
+    }
+    return seen.size;
+  })();
+
+  const getDiagnosticText = () =>
+    buildAnonymizedDiagnostic({
+      appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0',
+      commitHash: typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev',
+      buildDate: typeof __APP_BUILD_DATE__ !== 'undefined' ? __APP_BUILD_DATE__ : '',
+      mode: hasCloudConfigured ? 'Cloud' : 'Local',
+      dataSource,
+      isOnline,
+      isStandalone,
+      hasServiceWorker:
+        typeof navigator !== 'undefined' &&
+        'serviceWorker' in navigator &&
+        Boolean(navigator.serviceWorker.controller),
+      viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 0,
+      viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 0,
+      sessionsCount: uniqueSessionsCount,
+      journalRowsCount: journalRows.length,
+      bodyWeightCount,
+      offlineQueueCount,
+    });
+
+  const handleCopyDiagnostic = async () => {
+    const diagText = getDiagnosticText();
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(diagText);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = diagText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopiedDiag(true);
+      window.setTimeout(() => setCopiedDiag(false), 2500);
+    } else {
+      setShowDiagPreview(true);
+    }
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -740,6 +806,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </ol>
           </div>
         </details>
+
+        {/* 5. Version & Anonymized Diagnostic Footer */}
+        <div className="settings-diag-footer">
+          <div className="settings-diag-meta">
+            <span>
+              IronPulse v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0'} ·{' '}
+              <code>{typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev'}</code> ·{' '}
+              {typeof __APP_BUILD_DATE__ !== 'undefined' ? __APP_BUILD_DATE__ : ''}
+            </span>
+          </div>
+          <div className="settings-diag-actions">
+            <button type="button" className="secondary-btn" onClick={handleCopyDiagnostic}>
+              {copiedDiag ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+              <span>
+                {copiedDiag ? 'Diagnostic copié !' : 'Copier un diagnostic (anonymisé)'}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setShowDiagPreview((prev) => !prev)}
+            >
+              {showDiagPreview ? <EyeOff size={14} /> : <Eye size={14} />}
+              <span>{showDiagPreview ? 'Masquer' : 'Aperçu'}</span>
+            </button>
+          </div>
+          {showDiagPreview && (
+            <pre className="settings-diag-preview">{getDiagnosticText()}</pre>
+          )}
+        </div>
 
         <div className="settings-modal-bottom-link">
           {sheetMeta.sheetUrl ? (

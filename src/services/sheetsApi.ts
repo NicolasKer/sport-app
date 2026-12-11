@@ -16,6 +16,11 @@ import {
   isDurationExercise,
   parseDurationSecondsTarget,
 } from '../utils/formatters';
+import {
+  detectExercisePlateau,
+  evaluateAutoregulation,
+  ExerciseSessionSnapshot,
+} from '../utils/autoregulation';
 
 const STORAGE_KEY_SHEETS_CACHE = 'ironpulse_sheets_cache_v4';
 const STORAGE_KEY_LOCAL_GUEST_SHEETS = 'ironpulse_local_guest_sheets_v1';
@@ -718,7 +723,9 @@ export async function fetchSheetData(): Promise<ParsedSheetData> {
 export function getLastExerciseHistory(
   exerciseName: string,
   allJournalRows: JournalRow[],
-  excludeDate?: string
+  excludeDate?: string,
+  targetRir?: string,
+  isCardio = false
 ): ActiveExerciseState['lastSessionSummary'] | undefined {
   const targetKey = normalizeExerciseKey(exerciseName);
   const matching = allJournalRows.filter((r) => {
@@ -732,8 +739,38 @@ export function getLastExerciseHistory(
 
   if (matching.length === 0) return undefined;
 
-  // Find latest date
+  // Build chronological per-date snapshots for autoregulation (#1) & plateau detection (#5)
   const dates = Array.from(new Set(matching.map((m) => m.date))).sort();
+  const snapshots: ExerciseSessionSnapshot[] = dates.map((d) => {
+    const dayRows = matching.filter((m) => m.date === d);
+    let dBestWeight = 0;
+    let dRepsAtBest = 0;
+    let dTotalReps = 0;
+    let dLevelValidated = false;
+    const dFeelings: Feeling[] = [];
+    for (const r of dayRows) {
+      const w = r.weightKg || 0;
+      const reps = r.reps || 0;
+      if (reps > 0) {
+        dTotalReps += reps;
+        if (w >= dBestWeight) {
+          dBestWeight = w;
+          dRepsAtBest = reps;
+        }
+      }
+      if (r.levelValidated) dLevelValidated = true;
+      dFeelings.push(r.feeling || '');
+    }
+    return {
+      date: d,
+      bestWeight: dBestWeight,
+      totalReps: dTotalReps,
+      repsAtBest: dRepsAtBest,
+      levelValidated: dLevelValidated,
+      feelings: dFeelings,
+    };
+  });
+
   const latestDate = dates[dates.length - 1];
   const latestRows = matching.filter((m) => m.date === latestDate);
 
@@ -773,6 +810,18 @@ export function getLastExerciseHistory(
     feeling: r.feeling || ('Modéré' as Feeling),
   }));
 
+  const isTimedOrCardio =
+    isCardio ||
+    exerciseName.toLowerCase().includes('cardio') ||
+    isDurationExercise(exerciseName, latestRows[0]?.targetReps || '');
+  const resolvedRir = targetRir || latestRows[0]?.rir;
+  const autoregulation = evaluateAutoregulation(
+    snapshots,
+    resolvedRir,
+    isTimedOrCardio
+  );
+  const plateauSessionsCount = detectExercisePlateau(snapshots, isTimedOrCardio);
+
   return {
     date: latestDate,
     bestWeight,
@@ -781,6 +830,8 @@ export function getLastExerciseHistory(
     setsText,
     lastNotes,
     perSetHistory,
+    autoregulation,
+    plateauSessionsCount,
   };
 }
 
@@ -810,11 +861,18 @@ export function buildWorkoutSession(
       const matchedProg = template?.exercises.find(
         (pe) => normalizeExerciseKey(pe.name) === normKey
       );
-      const lastSummary = getLastExerciseHistory(g.name, data.journalRows, dateStr);
       const isCardio =
         matchedProg?.isCardio ||
         g.name.toLowerCase().includes('cardio') ||
         (g.rows[0]?.targetReps || '').toLowerCase().includes('min');
+      const targetRir = g.rows[0]?.rir || matchedProg?.rir || '1-2';
+      const lastSummary = getLastExerciseHistory(
+        g.name,
+        data.journalRows,
+        dateStr,
+        targetRir,
+        isCardio
+      );
 
       const defaultTargetReps = g.rows[0]?.targetReps || matchedProg?.targetReps || '8-10';
       const isTimed = !isCardio && isDurationExercise(g.name, defaultTargetReps);
@@ -831,8 +889,14 @@ export function buildWorkoutSession(
           : isTimed
           ? lastSummary?.bestWeight || 0
           : lastSummary?.bestWeight || 20;
+        const deltaKg =
+          lastSummary?.autoregulation !== undefined
+            ? lastSummary.autoregulation?.deltaKg || 0
+            : lastSummary?.levelWasValidated
+            ? 2.5
+            : 0;
         const suggestedSetWeight =
-          lastSummary?.levelWasValidated && baseWeight > 0 ? baseWeight + 2.5 : baseWeight;
+          baseWeight > 0 ? baseWeight + deltaKg : baseWeight;
         const suggestedSetReps = histSet ? histSet.reps : lastSummary?.repsAtBest || minTargetRep;
         const isAlreadyDone =
           (r.weightKg !== null && r.weightKg > 0) ||
@@ -915,7 +979,13 @@ export function buildWorkoutSession(
     for (const pe of template?.exercises || []) {
       if (existingKeys.has(normalizeExerciseKey(pe.name))) continue;
 
-      const lastSummary = getLastExerciseHistory(pe.name, data.journalRows, dateStr);
+      const lastSummary = getLastExerciseHistory(
+        pe.name,
+        data.journalRows,
+        dateStr,
+        pe.rir,
+        pe.isCardio
+      );
       const isTimed = !pe.isCardio && isDurationExercise(pe.name, pe.targetReps);
       const minTargetRep = isTimed
         ? parseDurationSecondsTarget(pe.targetReps)
@@ -930,8 +1000,14 @@ export function buildWorkoutSession(
           : isTimed
           ? lastSummary?.bestWeight || 0
           : lastSummary?.bestWeight || 20;
+        const deltaKg =
+          lastSummary?.autoregulation !== undefined
+            ? lastSummary.autoregulation?.deltaKg || 0
+            : lastSummary?.levelWasValidated
+            ? 2.5
+            : 0;
         const suggestedSetWeight =
-          lastSummary?.levelWasValidated && baseWeight > 0 ? baseWeight + 2.5 : baseWeight;
+          baseWeight > 0 ? baseWeight + deltaKg : baseWeight;
         const suggestedSetReps = histSet ? histSet.reps : lastSummary?.repsAtBest || minTargetRep;
 
         return {
@@ -975,7 +1051,13 @@ export function buildWorkoutSession(
 
   // Otherwise build from Program Template
   const exercises: ActiveExerciseState[] = (template?.exercises || []).map((pe) => {
-    const lastSummary = getLastExerciseHistory(pe.name, data.journalRows, dateStr);
+    const lastSummary = getLastExerciseHistory(
+      pe.name,
+      data.journalRows,
+      dateStr,
+      pe.rir,
+      pe.isCardio
+    );
     const isTimed = !pe.isCardio && isDurationExercise(pe.name, pe.targetReps);
     const minTargetRep = isTimed
       ? parseDurationSecondsTarget(pe.targetReps)
@@ -990,8 +1072,14 @@ export function buildWorkoutSession(
         : isTimed
         ? lastSummary?.bestWeight || 0
         : lastSummary?.bestWeight || 20;
+      const deltaKg =
+        lastSummary?.autoregulation !== undefined
+          ? lastSummary.autoregulation?.deltaKg || 0
+          : lastSummary?.levelWasValidated
+          ? 2.5
+          : 0;
       const suggestedSetWeight =
-        lastSummary?.levelWasValidated && baseWeight > 0 ? baseWeight + 2.5 : baseWeight;
+        baseWeight > 0 ? baseWeight + deltaKg : baseWeight;
       const suggestedSetReps = histSet ? histSet.reps : lastSummary?.repsAtBest || minTargetRep;
 
       return {

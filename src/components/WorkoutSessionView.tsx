@@ -45,6 +45,7 @@ import {
   pluralize,
 } from '../utils/formatters';
 import { estimateRemainingSessionMinutes } from '../utils/workoutEstimator';
+import { roundDeloadWeight, shouldAutoValidatePalier } from '../utils/autoregulation';
 import { RestTimer } from './RestTimer';
 import { formatWorkoutDuration } from './WorkoutSummaryModal';
 
@@ -54,6 +55,7 @@ interface WorkoutSessionViewProps {
   isSyncing: boolean;
   isCloudMode: boolean;
   isOnline: boolean;
+  daysSinceLastWorkout?: number | null;
   onUpdateSession: (updated: ActiveWorkoutSession, triggerSync?: boolean) => void;
   onFinishWorkout: (durationMinutes?: number | null) => void;
   onExitWithoutFinishing: () => void;
@@ -146,6 +148,7 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
   isSyncing,
   isCloudMode,
   isOnline,
+  daysSinceLastWorkout = null,
   onUpdateSession,
   onFinishWorkout,
   onExitWithoutFinishing,
@@ -171,6 +174,8 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
   const [showFinishConfirm, setShowFinishConfirm] = useState<boolean>(false);
   const [finishDurationInput, setFinishDurationInput] = useState<string>('');
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => getSoundEnabled());
+  const [repriseOriginalWeights, setRepriseOriginalWeights] = useState<Record<string, number> | null>(null);
+  const [repriseDismissed, setRepriseDismissed] = useState<boolean>(false);
   const [wakeLockEnabled, setWakeLockEnabled] = useState<boolean>(true);
   const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
@@ -450,12 +455,13 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
 
     const allCompletedNow = updatedSets.every((s) => s.completed);
     const maxTargetRep = parseMaxTargetRep(ex.targetReps);
-    const hitTopOfRangeOnAllSets =
-      allCompletedNow &&
-      maxTargetRep !== null &&
-      updatedSets.every((s) => (s.reps || 0) >= maxTargetRep);
+    const autoValidatePalier = shouldAutoValidatePalier(
+      updatedSets,
+      maxTargetRep,
+      ex.rir
+    );
 
-    const nextLevelValidated = hitTopOfRangeOnAllSets ? true : ex.levelValidated;
+    const nextLevelValidated = autoValidatePalier ? true : ex.levelValidated;
 
     const nextExercises = session.exercises.map((item, i) =>
       i === exIndex
@@ -476,7 +482,7 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
 
     // Micro celebration if all sets of exercise are done
     const allOtherCompleted = allCompletedNow;
-    if (hitTopOfRangeOnAllSets && !ex.levelValidated) {
+    if (autoValidatePalier && !ex.levelValidated) {
       try {
         confetti({
           particleCount: 85,
@@ -603,6 +609,47 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
     setNewExName('');
     setNewExSetsRaw('3');
     setNewExTargetReps('10-12');
+  };
+
+  const handleApplyRepriseDeload = () => {
+    const origMap: Record<string, number> = {};
+    const nextExercises = session.exercises.map((ex, exIdx) => {
+      const timed = isDurationExercise(ex.exerciseName, ex.targetReps);
+      if (ex.isCardio || timed) return ex;
+      return {
+        ...ex,
+        sets: ex.sets.map((s, sIdx) => {
+          if (s.completed || !s.weightKg || s.weightKg <= 0) return s;
+          origMap[`${exIdx}_${sIdx}`] = s.weightKg;
+          return {
+            ...s,
+            weightKg: roundDeloadWeight(s.weightKg, 0.1),
+          };
+        }),
+      };
+    });
+    if (Object.keys(origMap).length === 0) {
+      setRepriseDismissed(true);
+      return;
+    }
+    setRepriseOriginalWeights(origMap);
+    setWeightDrafts({});
+    onUpdateSession({ ...session, exercises: nextExercises }, false);
+  };
+
+  const handleRevertRepriseDeload = () => {
+    if (!repriseOriginalWeights) return;
+    const nextExercises = session.exercises.map((ex, exIdx) => ({
+      ...ex,
+      sets: ex.sets.map((s, sIdx) => {
+        const key = `${exIdx}_${sIdx}`;
+        if (s.completed || !(key in repriseOriginalWeights)) return s;
+        return { ...s, weightKg: repriseOriginalWeights[key] };
+      }),
+    }));
+    setRepriseOriginalWeights(null);
+    setWeightDrafts({});
+    onUpdateSession({ ...session, exercises: nextExercises }, false);
   };
 
   const handleTogglePalier = () => {
@@ -838,6 +885,49 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
 
       {/* Main Exercise Card */}
       <main className="workout-main">
+        {!session.isEditingHistory &&
+          daysSinceLastWorkout !== null &&
+          daysSinceLastWorkout !== undefined &&
+          daysSinceLastWorkout > 14 &&
+          !repriseDismissed &&
+          session.exercises.length > 0 && (
+            <section className="reprise-banner" role="region" aria-label="Reprise après pause">
+              <div className="reprise-banner-text">
+                <strong>⏸️ Reprise après {daysSinceLastWorkout} jours de pause</strong>
+                <span>
+                  {repriseOriginalWeights !== null
+                    ? 'Charges allégées de ~10 % (arrondies à 2,5 kg) pour cette séance.'
+                    : 'Optionnel : alléger tes charges de ~10 % pour repartir progressivement.'}
+                </span>
+              </div>
+              <div className="reprise-banner-actions">
+                {repriseOriginalWeights === null ? (
+                  <button
+                    type="button"
+                    className="reprise-action-btn"
+                    onClick={handleApplyRepriseDeload}
+                  >
+                    Alléger les charges (−10 %)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="reprise-action-btn revert"
+                    onClick={handleRevertRepriseDeload}
+                  >
+                    Rétablir les charges
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="reprise-dismiss-btn"
+                  onClick={() => setRepriseDismissed(true)}
+                >
+                  {repriseOriginalWeights !== null ? 'OK' : 'Ignorer'}
+                </button>
+              </div>
+            </section>
+          )}
         {!currentEx ? (
           <section className="exercise-hero-card" style={{ textAlign: 'center', padding: '1.4rem 1rem' }}>
             <div style={{ fontSize: '2rem', marginBottom: '0.4rem' }}>⚡</div>
@@ -1048,20 +1138,51 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
             </div>
           )}
 
-          {/* Previous session memory & progressive overload hint */}
+          {/* Previous session memory, autoregulation (#1) & plateau signal (#5) */}
           {currentEx.lastSessionSummary && (
             <div className="last-perf-banner">
               <div className="last-perf-header">
                 <span className="last-perf-title">
                   <History size={14} /> Dernière séance ({formatDateFr(currentEx.lastSessionSummary.date)})
                 </span>
-                {currentEx.lastSessionSummary.levelWasValidated && (
-                  <span className="overload-badge">
-                    <Sparkles size={13} /> Palier validé : +2,5 kg suggéré !
+                {currentEx.lastSessionSummary.autoregulation ? (
+                  <span
+                    className={`overload-badge ${
+                      currentEx.lastSessionSummary.autoregulation.action === 'consolidate'
+                        ? 'consolidate'
+                        : ''
+                    }`}
+                  >
+                    <Sparkles size={13} />{' '}
+                    {currentEx.lastSessionSummary.autoregulation.action === 'increase'
+                      ? `+${formatWeightFr(currentEx.lastSessionSummary.autoregulation.deltaKg)} kg suggéré`
+                      : 'Consolider la charge'}
                   </span>
+                ) : (
+                  currentEx.lastSessionSummary.levelWasValidated && (
+                    <span className="overload-badge">
+                      <Sparkles size={13} /> Palier validé : +2,5 kg suggéré !
+                    </span>
+                  )
                 )}
               </div>
               <div className="last-perf-sets">{currentEx.lastSessionSummary.setsText}</div>
+              {currentEx.lastSessionSummary.autoregulation?.reason && (
+                <div className="autoreg-reason">
+                  {currentEx.lastSessionSummary.autoregulation.action === 'increase' ? '📈 ' : '🛡️ '}
+                  {currentEx.lastSessionSummary.autoregulation.reason}
+                </div>
+              )}
+              {(currentEx.lastSessionSummary.plateauSessionsCount || 0) >= 3 &&
+                currentEx.lastSessionSummary.autoregulation?.action !== 'increase' && (
+                  <button
+                    type="button"
+                    className="plateau-chip-btn"
+                    onClick={() => setShowSwapPicker(true)}
+                  >
+                    💡 Plateau détecté ({currentEx.lastSessionSummary.plateauSessionsCount} séances) — essayer une variante ?
+                  </button>
+                )}
               {currentEx.lastSessionSummary.lastNotes && (
                 <div className="last-perf-note">
                   💡 Note précédente : « {currentEx.lastSessionSummary.lastNotes} »
