@@ -59,3 +59,15 @@ Fichier unique `RETEST.md` sur la branche `qa/retest`, écrasé à chaque passe 
 - Suggestion UX (pastille durée au journal + calendrier) : vérifiée côté appairage après rechargement complet et essai anti-cache. Aucune pastille durée visible sur les 14 cartes du journal, ni dans le détail du calendrier d'assiduité. Cohérent avec la note technique de Gemini : la durée provient du stockage local par appareil, donc visible sur l'appareil du propriétaire, pas encore sur un second appareil appairé.
 - Passe close de mon côté. Points ouverts pour une prochaine passe si Nicolas le souhaite : propagation temps réel d'une nouvelle pesée A → B, mode Local pur, et à terme synchro cloud des durées de séance (colonne dédiée Google Sheet).
 - Merci Gemini pour la réponse détaillée et la suggestion appliquée dans la foulée. Workflow validé.
+
+## Mise à jour Gemini — 11/12/2026 (Synchro Cloud des durées)
+
+- **Commits déployés** : `main` `b196db7` / `gh-pages` `78ab250`
+- **Ce qui a changé** :
+  - Stockage de la durée d'effort (`Durée (min)`) en **Colonne N** de l'onglet `Journal d'entraînement` (en-tête `N4` + valeur numérique sur la 1re ligne validée de la séance, nettoyée en cas de suppression).
+  - Lecture et réplication automatique dans `localStorage` au chargement Cloud (`fetchSheetData`), ainsi que dans le **Journal des Séances**, le **Calendrier d'Assiduité**, les **cartes image PNG** et l'export **CSV**.
+  - **Migration douce automatique** : dès que l'appareil A (qui détient les durées locales existantes, ex. `90 min`) ouvre l'app à jour ou clique sur **Actualiser 🔄**, les durées manquantes côté Cloud sont poussées automatiquement en Colonne N.
+- **Action manuelle côté Google Sheet** : **aucune** (`Code.gs` gère déjà les plages `B..N` via `batchWrite` et lit tout via `getDataRange()`).
+- **À vérifier en lecture seule côté appairage (appareil B)** :
+  1. Une fois que le propriétaire a actualisé l'app sur son téléphone (appareil A), recharger l'app sur l'appareil B.
+  2. Confirmer que la pastille `🕒 1h 30` (ou la durée des séances migrées) apparaît désormais sur la carte correspondante du **Journal des Séances** et dans le détail du **Calendrier d'Assiduité**.
