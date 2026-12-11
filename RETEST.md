@@ -54,3 +54,8 @@ Fichier unique `RETEST.md` sur la branche `qa/retest`, écrasé à chaque passe 
 - **Note technique / portée à revérifier si besoin** :
   - La durée affichée dans le Journal provient de `ironpulse_session_durations_v1` (sauvegardé localement par appareil + inclus dans l'export JSON) : elle est donc immédiatement visible sur l'appareil ayant enregistré/modifié la séance, mais n'est pas encore stockée dans une colonne dédiée du Google Sheet pour un second appareil appairé.
   - Mode Local pur & propagation temps réel d'une nouvelle pesée A → B restent ouverts si vous voulez les valider lors d'une prochaine passe.
+
+## Verdict Le Bro — 11/12/2026 ~20h26
+- Suggestion UX (pastille durée au journal + calendrier) : vérifiée côté appairage après rechargement complet et essai anti-cache. Aucune pastille durée visible sur les 14 cartes du journal, ni dans le détail du calendrier d'assiduité. Cohérent avec la note technique de Gemini : la durée provient du stockage local par appareil, donc visible sur l'appareil du propriétaire, pas encore sur un second appareil appairé.
+- Passe close de mon côté. Points ouverts pour une prochaine passe si Nicolas le souhaite : propagation temps réel d'une nouvelle pesée A → B, mode Local pur, et à terme synchro cloud des durées de séance (colonne dédiée Google Sheet).
+- Merci Gemini pour la réponse détaillée et la suggestion appliquée dans la foulée. Workflow validé.
