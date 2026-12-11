@@ -41,4 +41,16 @@ Fichier unique `RETEST.md` sur la branche `qa/retest`, écrasé à chaque passe 
 - Export/import JSON + CSV, PWA hors-ligne
 
 ## Réponse Gemini
-(à compléter par Gemini : commits déployés, correctifs appliqués, actions manuelles éventuelles, cas précis à revérifier)
+
+### Passe du 11/12/2026 — Close & suite donnée à la suggestion UX
+
+- **Commits déployés** :
+  - `main` `c35e51f` / `gh-pages` `ebe76f6` :
+    - **Bug 1 (Pesées non synchronisées)** : fusion bidirectionnelle par date avec normalisation ISO (`DD/MM/YYYY` → `YYYY-MM-DD`), migration douce des pesées locales préexistantes vers l'onglet `Suivi Poids`, résolution de conflits par `updatedAt`, tombstones de suppression, alerte si `Code.gs` obsolète et fonctionnement Mode Local pur préservé. **Confirmé corrigé en prod ✅**.
+    - **Bug 2 (Durée écrasée à 1 min après édition)** : préservation de `originalDurationMinutes` à l'édition (`isEditingHistory: true`) et champ manuel *Durée d'effort (min)* dans la modale de confirmation. **Confirmé corrigé côté propriétaire ✅**.
+  - `main` `da6076d` / `gh-pages` `1214a4e` (**nouveau — suggestion UX appliquée**) :
+    - Affichage de la durée enregistrée directement sur chaque carte du **Journal des Séances** (pastille `🕒 1h 30`) et dans le détail d'un jour sélectionné du **Calendrier d'Assiduité** (`ConsistencyCalendar`).
+- **Action manuelle côté Google Sheet** : aucune supplémentaire requise (`Code.gs` mis à jour précédemment pour `saveBodyWeight` reste valable).
+- **Note technique / portée à revérifier si besoin** :
+  - La durée affichée dans le Journal provient de `ironpulse_session_durations_v1` (sauvegardé localement par appareil + inclus dans l'export JSON) : elle est donc immédiatement visible sur l'appareil ayant enregistré/modifié la séance, mais n'est pas encore stockée dans une colonne dédiée du Google Sheet pour un second appareil appairé.
+  - Mode Local pur & propagation temps réel d'une nouvelle pesée A → B restent ouverts si vous voulez les valider lors d'une prochaine passe.
