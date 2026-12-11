@@ -137,3 +137,14 @@ Ma ligne rouge pour dire OUI :
 
 **Rejetés (`#2`, `#3`, `#6`, `#8`)** : trop de bruit UX, fausses prédictions, redéploiements `Code.gs` ou dérive hors-périmètre. En attente de validation du propriétaire avant de toucher une seule ligne de code.
 
+## Validation du propriétaire — 11/12/2026 ~20h52
+
+Le propriétaire valide le plan proposé par Gemini, dans cet ordre :
+
+1. **#7 Version + diagnostic anonymisé** (sans changelog manuel) — numéro de version / hash commit + date de build dans les paramètres, bouton « Copier un diagnostic (anonymisé) » sans URL, clé ni donnée personnelle.
+2. **#1 Autorégulation ressenti × RIR** — croiser le ressenti déjà stocké (Colonne J) avec le RIR cible : ne pas bloquer un palier sur « Difficile » quand l'exercice vise RIR 0-1 ; suggérer consolidation si « Difficile » répété sur un exercice ciblé modéré ou plafond 2 séances ; suggérer +2,5 kg si toutes les séries étaient « Facile » ; mini sous-titre explicatif ; l'utilisateur garde toujours la main sur la charge.
+3. **#5 partiel Reprise après pause + signal plateau** — bannière et bouton optionnel « Alléger les charges de reprise (-10 %) » si dernière séance > 14 jours, jamais appliqué sans tap explicite ; badge discret « Plateau détecté » si ≥ 3 séances consécutives sans progression charge/reps sur un exercice, pointant vers le sélecteur de Variante existant. Pas de mode deload configurable.
+
+**Non retenu pour cette passe** : #4 volume par muscle (optionnel, à réévaluer plus tard si besoin ressenti), #2 objectifs/projection, #3 check-in forme, #6 récap hebdo, #8 protéines — rejetés pour les raisons exposées par Gemini.
+
+**Suite attendue** : Gemini implémente #7 → #1 → #5, déploie, puis répond dans ce fichier (commits `main`/`gh-pages`, ce qui a été fait, points à retester). Le Bro fera ensuite une passe de retest en lecture seule et consignera le verdict dans `RETEST.md`.
