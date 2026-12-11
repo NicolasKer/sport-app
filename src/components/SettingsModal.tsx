@@ -29,6 +29,7 @@ import {
   exportJournalCsv,
   getApiKey,
   getAppsScriptUrl,
+  getLastBackupIso,
   getProfileName,
   getSheetMeta,
   importBackupJson,
@@ -38,6 +39,7 @@ import {
   setProfileName,
 } from '../services/sheetsApi';
 import { JournalRow } from '../types/workout';
+import { formatDateFr } from '../utils/formatters';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -46,6 +48,8 @@ interface SettingsModalProps {
   journalRows: JournalRow[];
   canInstallApp: boolean;
   isInstallingApp: boolean;
+  isOnline: boolean;
+  isStandalone: boolean;
   onInstallApp: () => void;
   onOpenPublicShare: () => void;
   onClose: () => void;
@@ -140,6 +144,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   journalRows,
   canInstallApp,
   isInstallingApp,
+  isOnline,
+  isStandalone,
   onInstallApp,
   onOpenPublicShare,
   onClose,
@@ -159,6 +165,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [isTesting, setIsTesting] = useState<boolean>(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [lastBackupIso, setLastBackupIso] = useState<string | null>(() => getLastBackupIso());
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -169,6 +176,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTestResult(null);
       setShowQrCode(false);
       setBackupNotice(null);
+      setLastBackupIso(getLastBackupIso());
     }
   }, [isOpen]);
 
@@ -391,6 +399,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   'Tes séances restent enregistrées uniquement sur cet appareil.'
                 )}
               </div>
+              <div className="conn-pwa-pills">
+                <span className={`conn-mini-pill ${isOnline ? 'online' : 'offline'}`}>
+                  {isOnline ? '● En ligne' : '✈️ Hors-ligne (mode local actif)'}
+                </span>
+                <span className="conn-mini-pill">
+                  {isStandalone ? '📱 Appli installée · Hors-ligne OK' : '⚡ PWA · Prête hors-ligne'}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -421,7 +437,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <LogOut size={15} /> Déconnecter
               </button>
             )}
-            {canInstallApp && (
+            {canInstallApp ? (
               <button
                 type="button"
                 className="primary-btn-sm"
@@ -433,6 +449,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Download size={15} />{' '}
                 {isInstallingApp ? 'Installation...' : "Installer l'application"}
               </button>
+            ) : (
+              !isStandalone && (
+                <span className="conn-install-hint">
+                  📲 Astuce iPhone/Android : Partager → « Sur l&apos;écran d&apos;accueil » pour utiliser sans réseau en salle.
+                </span>
+              )
             )}
           </div>
         </div>
@@ -449,6 +471,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
+          {!hasCloudConfigured && (
+            <div className="local-backup-warn">
+              ⚠️ En Mode Local, tes données vivent uniquement dans ce navigateur : pense à télécharger une sauvegarde <strong>.json</strong> de temps en temps.
+            </div>
+          )}
+
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '0.55rem' }}>
+            Dernière sauvegarde JSON :{' '}
+            <strong style={{ color: lastBackupIso ? '#6ee7b7' : '#fcd34d' }}>
+              {lastBackupIso ? formatDateFr(lastBackupIso) : 'aucune effectuée'}
+            </strong>
+          </div>
+
           <div className="pairing-actions-row">
             <button
               type="button"
@@ -456,6 +491,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               style={{ flex: '1 1 46%', justifyContent: 'center' }}
               onClick={() => {
                 exportBackupJson();
+                setLastBackupIso(getLastBackupIso());
                 setBackupNotice('✅ Sauvegarde JSON téléchargée !');
               }}
             >

@@ -11,6 +11,11 @@ import {
   ProgramExercise,
   ProgramTemplate,
 } from '../types/workout';
+import {
+  formatWeightFr,
+  isDurationExercise,
+  parseDurationSecondsTarget,
+} from '../utils/formatters';
 
 const STORAGE_KEY_SHEETS_CACHE = 'ironpulse_sheets_cache_v4';
 const STORAGE_KEY_LOCAL_GUEST_SHEETS = 'ironpulse_local_guest_sheets_v1';
@@ -24,6 +29,7 @@ const STORAGE_KEY_PROFILE_NAME = 'ironpulse_profile_name_v1';
 const STORAGE_KEY_SHEET_META = 'ironpulse_sheet_meta_v1';
 const STORAGE_KEY_OFFLINE_QUEUE = 'ironpulse_offline_queue_v3';
 const STORAGE_KEY_ACTIVE_SESSION = 'ironpulse_active_session_v3';
+const STORAGE_KEY_LAST_BACKUP = 'ironpulse_last_backup_iso';
 
 const LEGACY_KEYS_TO_PURGE = ['ironpulse_sheets_cache_v3', 'ironpulse_apps_script_url_v2'];
 const TRUSTED_GAS_ORIGIN = 'https://script.google.com';
@@ -655,7 +661,7 @@ export function getLastExerciseHistory(
   let lastNotes = '';
 
   for (const r of latestRows) {
-    if ((r.weightKg || 0) >= bestWeight) {
+    if ((r.reps || 0) > 0 && (r.weightKg || 0) >= bestWeight) {
       bestWeight = r.weightKg || 0;
       repsAtBest = r.reps || 0;
     }
@@ -664,12 +670,24 @@ export function getLastExerciseHistory(
   }
 
   const setsText = latestRows
-    .map((r) => (r.weightKg !== null ? `${r.weightKg}kg×${r.reps ?? 0}` : r.notes || 'Fait'))
+    .map((r) => {
+      if (isDurationExercise(exerciseName, r.targetReps)) {
+        const wNote = r.weightKg && r.weightKg > 0 ? ` (+${formatWeightFr(r.weightKg)} kg)` : '';
+        return `${r.reps ?? 0} s${wNote}`;
+      }
+      return r.weightKg !== null
+        ? `${formatWeightFr(r.weightKg)} kg × ${r.reps ?? 0}`
+        : r.notes || 'Fait';
+    })
     .join(' · ');
 
   const perSetHistory = latestRows.map((r) => ({
     weightKg: r.weightKg ?? bestWeight,
-    reps: r.reps ?? repsAtBest,
+    reps:
+      r.reps ??
+      (isDurationExercise(exerciseName, r.targetReps)
+        ? parseDurationSecondsTarget(r.targetReps)
+        : repsAtBest),
     feeling: r.feeling || ('Modéré' as Feeling),
   }));
 
@@ -717,14 +735,22 @@ export function buildWorkoutSession(
         (g.rows[0]?.targetReps || '').toLowerCase().includes('min');
 
       const defaultTargetReps = g.rows[0]?.targetReps || matchedProg?.targetReps || '8-10';
-      const minTargetRep = parseInt(defaultTargetReps.split('-')[0], 10) || 10;
+      const isTimed = !isCardio && isDurationExercise(g.name, defaultTargetReps);
+      const minTargetRep = isTimed
+        ? parseDurationSecondsTarget(defaultTargetReps)
+        : parseInt(defaultTargetReps.split('-')[0], 10) || 10;
 
       const sets: ActiveSetState[] = g.rows.map((r, sIdx) => {
         const histSet =
           lastSummary?.perSetHistory[sIdx] ||
           lastSummary?.perSetHistory[lastSummary.perSetHistory.length - 1];
-        const baseWeight = histSet ? histSet.weightKg : lastSummary?.bestWeight || 20;
-        const suggestedSetWeight = lastSummary?.levelWasValidated ? baseWeight + 2.5 : baseWeight;
+        const baseWeight = histSet
+          ? histSet.weightKg
+          : isTimed
+          ? lastSummary?.bestWeight || 0
+          : lastSummary?.bestWeight || 20;
+        const suggestedSetWeight =
+          lastSummary?.levelWasValidated && baseWeight > 0 ? baseWeight + 2.5 : baseWeight;
         const suggestedSetReps = histSet ? histSet.reps : lastSummary?.repsAtBest || minTargetRep;
         const isAlreadyDone =
           (r.weightKg !== null && r.weightKg > 0) ||
@@ -765,8 +791,10 @@ export function buildWorkoutSession(
           lastSummary?.perSetHistory[lastSummary.perSetHistory.length - 1];
         const baseWeight = histSet
           ? histSet.weightKg
-          : sets[sets.length - 1]?.weightKg || lastSummary?.bestWeight || 20;
-        const suggestedSetWeight = lastSummary?.levelWasValidated ? baseWeight + 2.5 : baseWeight;
+          : sets[sets.length - 1]?.weightKg ??
+            (isTimed ? lastSummary?.bestWeight || 0 : lastSummary?.bestWeight || 20);
+        const suggestedSetWeight =
+          lastSummary?.levelWasValidated && baseWeight > 0 ? baseWeight + 2.5 : baseWeight;
         const suggestedSetReps = histSet
           ? histSet.reps
           : sets[sets.length - 1]?.reps || lastSummary?.repsAtBest || minTargetRep;
@@ -806,14 +834,22 @@ export function buildWorkoutSession(
       if (existingKeys.has(normalizeExerciseKey(pe.name))) continue;
 
       const lastSummary = getLastExerciseHistory(pe.name, data.journalRows, dateStr);
-      const minTargetRep = parseInt(pe.targetReps.split('-')[0], 10) || 10;
+      const isTimed = !pe.isCardio && isDurationExercise(pe.name, pe.targetReps);
+      const minTargetRep = isTimed
+        ? parseDurationSecondsTarget(pe.targetReps)
+        : parseInt(pe.targetReps.split('-')[0], 10) || 10;
 
       const sets: ActiveSetState[] = Array.from({ length: pe.setsCount }, (_, idx) => {
         const histSet =
           lastSummary?.perSetHistory[idx] ||
           lastSummary?.perSetHistory[lastSummary.perSetHistory.length - 1];
-        const baseWeight = histSet ? histSet.weightKg : lastSummary?.bestWeight || 20;
-        const suggestedSetWeight = lastSummary?.levelWasValidated ? baseWeight + 2.5 : baseWeight;
+        const baseWeight = histSet
+          ? histSet.weightKg
+          : isTimed
+          ? lastSummary?.bestWeight || 0
+          : lastSummary?.bestWeight || 20;
+        const suggestedSetWeight =
+          lastSummary?.levelWasValidated && baseWeight > 0 ? baseWeight + 2.5 : baseWeight;
         const suggestedSetReps = histSet ? histSet.reps : lastSummary?.repsAtBest || minTargetRep;
 
         return {
@@ -858,19 +894,22 @@ export function buildWorkoutSession(
   // Otherwise build from Program Template
   const exercises: ActiveExerciseState[] = (template?.exercises || []).map((pe) => {
     const lastSummary = getLastExerciseHistory(pe.name, data.journalRows, dateStr);
-    const minTargetRep = parseInt(pe.targetReps.split('-')[0], 10) || 10;
-    const suggestedWeight = lastSummary
-      ? lastSummary.levelWasValidated
-        ? lastSummary.bestWeight + 2.5
-        : lastSummary.bestWeight
-      : 20;
+    const isTimed = !pe.isCardio && isDurationExercise(pe.name, pe.targetReps);
+    const minTargetRep = isTimed
+      ? parseDurationSecondsTarget(pe.targetReps)
+      : parseInt(pe.targetReps.split('-')[0], 10) || 10;
 
     const sets: ActiveSetState[] = Array.from({ length: pe.setsCount }, (_, idx) => {
       const histSet =
         lastSummary?.perSetHistory[idx] ||
         lastSummary?.perSetHistory[lastSummary.perSetHistory.length - 1];
-      const baseWeight = histSet ? histSet.weightKg : lastSummary?.bestWeight || 20;
-      const suggestedSetWeight = lastSummary?.levelWasValidated ? baseWeight + 2.5 : baseWeight;
+      const baseWeight = histSet
+        ? histSet.weightKg
+        : isTimed
+        ? lastSummary?.bestWeight || 0
+        : lastSummary?.bestWeight || 20;
+      const suggestedSetWeight =
+        lastSummary?.levelWasValidated && baseWeight > 0 ? baseWeight + 2.5 : baseWeight;
       const suggestedSetReps = histSet ? histSet.reps : lastSummary?.repsAtBest || minTargetRep;
 
       return {
@@ -1381,6 +1420,14 @@ function triggerFileDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function getLastBackupIso(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY_LAST_BACKUP);
+  } catch {
+    return null;
+  }
+}
+
 export function exportBackupJson(): void {
   const localGuestRaw = localStorage.getItem(STORAGE_KEY_LOCAL_GUEST_SHEETS);
   const overrideRaw = localStorage.getItem(STORAGE_KEY_CUSTOM_PROGRAM_OVERRIDE);
@@ -1395,6 +1442,11 @@ export function exportBackupJson(): void {
   };
 
   const dateTag = new Date().toISOString().slice(0, 10);
+  try {
+    localStorage.setItem(STORAGE_KEY_LAST_BACKUP, dateTag);
+  } catch {
+    // Ignore storage quota issues
+  }
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   triggerFileDownload(blob, `ironpulse-sauvegarde-${dateTag}.json`);
 }

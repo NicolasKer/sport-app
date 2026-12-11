@@ -1,6 +1,8 @@
 import { ActiveWorkoutSession } from '../types/workout';
+import { isDurationExercise, parseDurationSecondsTarget } from './formatters';
 
 export interface EstimatableExercise {
+  name?: string;
   setsCount: number;
   targetReps: string;
   restSeconds: number;
@@ -46,23 +48,34 @@ export function estimateExerciseSeconds(
     return parseCardioMinutes(ex.targetReps) * 60 + (includeSetup ? 90 : 0);
   }
 
+  if (isDurationExercise(ex.name || '', ex.targetReps)) {
+    const effortPerSet = parseDurationSecondsTarget(ex.targetReps);
+    const restSec = ex.restSeconds > 0 ? ex.restSeconds : 60;
+    const restTotal = Math.max(0, remainingSets - 1) * restSec;
+    const setupSec = includeSetup ? (remainingSets <= 1 ? 25 : 45) : 0;
+    return remainingSets * effortPerSet + restTotal + setupSec;
+  }
+
   const effortPerSet = /jambe|unilat/i.test(ex.targetReps) ? 75 : 45;
   const restSec = ex.restSeconds > 0 ? ex.restSeconds : 90;
   const restTotal = ex.supersetGroup
     ? remainingSets * restSec
     : Math.max(0, remainingSets - 1) * restSec;
-  const setupSec = includeSetup ? (ex.supersetGroup ? 60 : 135) : 0;
+  const setupSec = includeSetup ? (remainingSets <= 1 ? 45 : ex.supersetGroup ? 60 : 120) : 0;
 
   return remainingSets * effortPerSet + restTotal + setupSec;
 }
 
 /**
- * Estimates full template workout duration in minutes (including a 3-min arrival/general warm-up buffer).
+ * Estimates full template workout duration in minutes, scaling general warm-up overhead
+ * so short 1-exercise templates remain realistic.
  */
 export function estimateTemplateDurationMinutes(exercises: EstimatableExercise[]): number {
   if (exercises.length === 0) return 0;
 
-  let totalSec = 180;
+  const totalSets = exercises.reduce((acc, e) => acc + Math.max(1, e.setsCount || 1), 0);
+  let totalSec = exercises.length >= 3 ? 180 : totalSets >= 3 ? 60 : 0;
+
   for (const ex of exercises) {
     totalSec += estimateExerciseSeconds(ex, Math.max(1, ex.setsCount || 1), true);
   }
@@ -87,6 +100,7 @@ export function estimateRemainingSessionMinutes(session: ActiveWorkoutSession): 
     const includeSetup = remainingSets === ex.sets.length;
     totalSec += estimateExerciseSeconds(
       {
+        name: ex.exerciseName,
         setsCount: ex.sets.length,
         targetReps: ex.sets[0]?.targetReps || '',
         restSeconds: ex.restSeconds,

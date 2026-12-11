@@ -53,11 +53,18 @@ import {
 import { ProgramEditorModal } from './components/ProgramEditorModal';
 import { ShareAppModal } from './components/ShareAppModal';
 import { normalizeExerciseKey } from './services/sheetsApi';
+import { formatDateFr, formatWeightFr, isDurationExercise, pluralize } from './utils/formatters';
 import { estimateTemplateDurationMinutes } from './utils/workoutEstimator';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+interface ToastState {
+  message: string;
+  undoLabel?: string;
+  onUndo?: () => void;
 }
 
 function getTodayIso(): string {
@@ -80,7 +87,9 @@ export const App: React.FC = () => {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const [confirmDiscardDraft, setConfirmDiscardDraft] = useState<boolean>(false);
   const [workoutSummary, setWorkoutSummary] = useState<WorkoutSummaryData | null>(null);
   const [editingTemplate, setEditingTemplate] = useState<ProgramTemplate | 'new' | null>(null);
   const [isSavingProgram, setIsSavingProgram] = useState<boolean>(false);
@@ -90,13 +99,40 @@ export const App: React.FC = () => {
   const deferredInstallPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
   const [canInstallApp, setCanInstallApp] = useState<boolean>(false);
   const [isInstallingApp, setIsInstallingApp] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const isStandalone =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)').matches ||
+      Boolean((navigator as unknown as { standalone?: boolean }).standalone));
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    window.setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3200);
+  const showToast = (
+    message: string,
+    undo?: { label: string; onUndo: () => void },
+    durationMs?: number
+  ) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ message, undoLabel: undo?.label, onUndo: undo?.onUndo });
+    const delay = durationMs ?? (undo ? 6000 : 3200);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, delay);
   };
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     const supportsWebInstall = typeof (Navigator.prototype as unknown as { install?: unknown }).install === 'function';
@@ -266,15 +302,15 @@ export const App: React.FC = () => {
     setBodyWeightEntries(res.entries);
     showToast(
       res.syncedToSheet
-        ? `⚖️ Pesée (${entry.weightKg} kg) enregistrée dans ton Sheet !`
-        : `⚖️ Pesée (${entry.weightKg} kg) enregistrée !`
+        ? `⚖️ Pesée (${formatWeightFr(entry.weightKg)} kg) enregistrée dans ton Sheet !`
+        : `⚖️ Pesée (${formatWeightFr(entry.weightKg)} kg) enregistrée !`
     );
   };
 
   const handleDeleteBodyWeight = async (date: string) => {
     const res = await deleteBodyWeightEntry(date);
     setBodyWeightEntries(res.entries);
-    showToast(`Pesée du ${date} supprimée.`);
+    showToast(`Pesée du ${formatDateFr(date)} supprimée.`);
   };
 
   const getLastSheetRowNumber = () => {
@@ -336,6 +372,7 @@ export const App: React.FC = () => {
 
     for (const ex of sessionToSync.exercises) {
       if (ex.levelValidated) validatedPaliers.push(ex.exerciseName);
+      const isTimedEx = isDurationExercise(ex.exerciseName, ex.targetReps);
       let exBestWeight = 0;
       let exBestReps = 0;
       for (const s of ex.sets) {
@@ -343,21 +380,22 @@ export const App: React.FC = () => {
         totalSets++;
         if (!ex.isCardio) {
           totalTonnage += (s.weightKg || 0) * (s.reps || 0);
-          if ((s.weightKg || 0) > exBestWeight) {
+          if (!isTimedEx && (s.reps || 0) > 0 && (s.weightKg || 0) > exBestWeight) {
             exBestWeight = s.weightKg || 0;
             exBestReps = s.reps || 0;
           }
         }
       }
 
-      if (!ex.isCardio && exBestWeight > 0 && sheetData) {
+      if (!ex.isCardio && !isTimedEx && exBestWeight > 0 && exBestReps > 0 && sheetData) {
         const normKey = normalizeExerciseKey(ex.exerciseName);
         const prevMax = sheetData.journalRows
           .filter(
             (r) =>
               r.date !== activeSession.date &&
               normalizeExerciseKey(r.exercise) === normKey &&
-              (r.weightKg || 0) > 0
+              (r.weightKg || 0) > 0 &&
+              (r.reps || 0) > 0
           )
           .reduce((max, r) => Math.max(max, r.weightKg || 0), 0);
 
@@ -437,7 +475,10 @@ export const App: React.FC = () => {
     const res = await syncBatchOperations(ops);
     setIsSyncing(false);
     if (res.ok) {
-      showToast(`Séance ${sessionName} (${date}) supprimée du Sheet !`);
+      const targetMsg = Boolean(getAppsScriptUrl())
+        ? 'du Google Sheet'
+        : 'de ton historique local';
+      showToast(`Séance ${sessionName} (${formatDateFr(date)}) supprimée ${targetMsg} !`);
       await loadData();
     } else {
       showToast('Suppression mise en file d’attente');
@@ -499,6 +540,12 @@ export const App: React.FC = () => {
     return { nextRecommendedId, lastSession, recentSessionsCount };
   }, [sheetData]);
 
+  const hasCloudConfigured = Boolean(getAppsScriptUrl());
+  const isCloudMode = hasCloudConfigured;
+  const offlineCount = hasCloudConfigured ? getOfflineQueue().length : 0;
+  const savedDraft = loadActiveSessionDraft();
+  const profileName = getProfileName();
+
   if (activeSession) {
     return (
       <>
@@ -506,21 +553,40 @@ export const App: React.FC = () => {
           session={activeSession}
           syncStatusText={syncStatusText}
           isSyncing={isSyncing}
+          isCloudMode={isCloudMode}
+          isOnline={isOnline}
           onUpdateSession={handleUpdateActiveSession}
           onFinishWorkout={handleFinishWorkout}
           onExitWithoutFinishing={() => {
+            setConfirmDiscardDraft(false);
             setActiveSession(null);
+            showToast('💾 Séance mise en pause (brouillon conservé)');
           }}
         />
-        {toastMessage && <div className="toast-banner">{toastMessage}</div>}
+        {toast && (
+          <div className="toast-banner" role="status">
+            <div className="toast-content">
+              <CheckCircle2 size={18} />
+              <span>{toast.message}</span>
+            </div>
+            {toast.undoLabel && toast.onUndo && (
+              <button
+                type="button"
+                className="toast-undo-btn"
+                onClick={() => {
+                  const fn = toast.onUndo;
+                  setToast(null);
+                  fn?.();
+                }}
+              >
+                {toast.undoLabel}
+              </button>
+            )}
+          </div>
+        )}
       </>
     );
   }
-
-  const hasCloudConfigured = Boolean(getAppsScriptUrl());
-  const offlineCount = hasCloudConfigured ? getOfflineQueue().length : 0;
-  const savedDraft = loadActiveSessionDraft();
-  const profileName = getProfileName();
 
   return (
     <div className="app-shell">
@@ -534,10 +600,10 @@ export const App: React.FC = () => {
             <div className="brand-name">IronPulse</div>
             <div className="brand-sub">
               {profileName
-                ? `Suivi & Recomposition · ${profileName}`
-                : sheetData?.source === 'apps-script'
-                ? 'Google Sheet Sécurisé'
-                : 'Mode Local · Espace Personnel'}
+                ? profileName
+                : isCloudMode
+                ? 'Synchro Cloud'
+                : 'Mode Local'}
             </div>
           </div>
         </div>
@@ -546,21 +612,26 @@ export const App: React.FC = () => {
           <button
             type="button"
             className={`conn-badge ${
-              sheetData?.source === 'gsheets-plugin' || sheetData?.source === 'apps-script'
+              !isOnline
+                ? 'offline'
+                : sheetData?.source === 'gsheets-plugin' || sheetData?.source === 'apps-script'
                 ? 'live'
                 : ''
             }`}
             onClick={() => setIsSettingsOpen(true)}
+            title="État de synchronisation & paramètres"
           >
             <Cloud size={14} />
             <span>
-              {sheetData?.source === 'gsheets-plugin'
+              {!isOnline
+                ? 'Hors-ligne'
+                : isCloudMode
+                ? offlineCount > 0
+                  ? `${offlineCount} en att.`
+                  : 'Cloud OK'
+                : sheetData?.source === 'gsheets-plugin'
                 ? 'Sheet'
-                : sheetData?.source === 'apps-script'
-                ? 'Cloud'
-                : sheetData?.source === 'local-guest'
-                ? 'Local'
-                : 'Offline'}
+                : 'Local'}
             </span>
           </button>
           <button
@@ -592,6 +663,12 @@ export const App: React.FC = () => {
       </header>
 
       <main className="app-content">
+        {!isOnline && (
+          <div className="offline-banner-pill" role="status">
+            ✈️ Hors-ligne — tes séances et modifications restent sauvegardées en mémoire locale.
+          </div>
+        )}
+
         {sheetData?.authError && (
           <section
             className="resume-banner"
@@ -661,37 +738,72 @@ export const App: React.FC = () => {
               <section className="resume-banner">
                 <div>
                   <span className="resume-tag">Séance en cours</span>
-                  <h3>
-                    {savedDraft.sessionName} ({savedDraft.date})
-                  </h3>
+                  <h3>{`${savedDraft.sessionName} (${formatDateFr(savedDraft.date)})`}</h3>
                   <p>
-                    {
+                    {`${pluralize(
                       savedDraft.exercises.reduce(
                         (acc, ex) => acc + ex.sets.filter((s) => s.completed).length,
                         0
-                      )
-                    }{' '}
-                    séries validées
+                      ),
+                      'série validée',
+                      'séries validées'
+                    )}`}
                   </p>
                 </div>
                 <div className="resume-actions">
-                  <button
-                    type="button"
-                    className="primary-play-btn"
-                    onClick={() => setActiveSession(savedDraft)}
-                  >
-                    <Play size={16} /> Reprendre
-                  </button>
-                  <button
-                    type="button"
-                    className="discard-draft-btn"
-                    onClick={() => {
-                      saveActiveSessionDraft(null);
-                      setSheetData((prev) => (prev ? { ...prev } : null));
-                    }}
-                  >
-                    Fermer
-                  </button>
+                  {confirmDiscardDraft ? (
+                    <>
+                      <button
+                        type="button"
+                        className="confirm-del-btn"
+                        style={{ minHeight: '42px', padding: '0 0.7rem' }}
+                        onClick={() => {
+                          const snapshot = savedDraft;
+                          setConfirmDiscardDraft(false);
+                          saveActiveSessionDraft(null);
+                          setSheetData((prev) => (prev ? { ...prev } : null));
+                          showToast(
+                            'Séance en cours fermée.',
+                            {
+                              label: 'Annuler',
+                              onUndo: () => {
+                                saveActiveSessionDraft(snapshot);
+                                setSheetData((prev) => (prev ? { ...prev } : null));
+                              },
+                            },
+                            6000
+                          );
+                        }}
+                      >
+                        Abandonner
+                      </button>
+                      <button
+                        type="button"
+                        className="cancel-del-btn"
+                        style={{ minHeight: '42px', padding: '0 0.7rem' }}
+                        onClick={() => setConfirmDiscardDraft(false)}
+                      >
+                        Annuler
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="primary-play-btn"
+                        onClick={() => setActiveSession(savedDraft)}
+                      >
+                        <Play size={16} /> Reprendre
+                      </button>
+                      <button
+                        type="button"
+                        className="discard-draft-btn"
+                        onClick={() => setConfirmDiscardDraft(true)}
+                      >
+                        Fermer
+                      </button>
+                    </>
+                  )}
                 </div>
               </section>
             )}
@@ -715,7 +827,10 @@ export const App: React.FC = () => {
                           </span>
                           <h3>{pre.sessionName}</h3>
                           <p className="precreated-meta">
-                            📅 {pre.date} · {uniqueExCount} exercices ({pre.rows.length} séries)
+                            {`📅 ${formatDateFr(pre.date)} · ${pluralize(
+                              uniqueExCount,
+                              'exercice'
+                            )} (${pluralize(pre.rows.length, 'série')})`}
                           </p>
                         </div>
                         <button
@@ -744,8 +859,9 @@ export const App: React.FC = () => {
                         ⭐ Prochaine séance : <strong>{rotationInfo.nextRecommendedId}</strong>
                       </div>
                       <div className="rotation-last-sub">
-                        Dernière validée : {rotationInfo.lastSession.sessionName} (
-                        {rotationInfo.lastSession.date})
+                        {`Dernière validée : ${rotationInfo.lastSession.sessionName} (${formatDateFr(
+                          rotationInfo.lastSession.date
+                        )})`}
                       </div>
                     </div>
                     <div className="weekly-ring-badge">
@@ -760,8 +876,7 @@ export const App: React.FC = () => {
                 <div className="section-heading">
                   <Zap size={18} />
                   <h2>
-                    Ton Programme ({sheetData?.templates.length || 0} séance
-                    {(sheetData?.templates.length || 0) > 1 ? 's' : ''})
+                    {`Ton Programme (${pluralize(sheetData?.templates.length || 0, 'séance')})`}
                   </h2>
                 </div>
                 <div className="date-picker-inline">
@@ -816,17 +931,17 @@ export const App: React.FC = () => {
                       key={tpl.id}
                       className={`template-card ${isRecommended ? 'recommended-tpl-card' : ''}`}
                     >
+                      <div className="template-badges-row">
+                        <span className="day-pill">{tpl.dayBadge}</span>
+                        {isRecommended && (
+                          <span className="recommended-pill">⭐ Prochaine séance</span>
+                        )}
+                      </div>
                       <div className="template-card-top">
                         <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                            <span className="day-pill">{tpl.dayBadge}</span>
-                            {isRecommended && (
-                              <span className="recommended-pill">⭐ Prochaine séance</span>
-                            )}
-                          </div>
                           <h3>{tpl.id}</h3>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0 }}>
                           <button
                             type="button"
                             className="history-action-btn"
@@ -847,9 +962,9 @@ export const App: React.FC = () => {
                       </div>
 
                       <div className="template-chips">
-                        <span>{tpl.exercises.length} exercices</span>
+                        <span>{pluralize(tpl.exercises.length, 'exercice')}</span>
                         <span>·</span>
-                        <span>{totalSets} séries</span>
+                        <span>{pluralize(totalSets, 'série')}</span>
                         {estMins > 0 && (
                           <>
                             <span>·</span>
@@ -890,11 +1005,12 @@ export const App: React.FC = () => {
               templates={sheetData.templates}
               bodyWeightEntries={bodyWeightEntries}
               profileName={profileName}
+              isCloudMode={isCloudMode}
               onEditSession={handleEditHistorySession}
               onDeleteSession={handleDeleteHistorySession}
               onAddBodyWeight={handleAddBodyWeight}
               onDeleteBodyWeight={handleDeleteBodyWeight}
-              onNotify={showToast}
+              onNotify={(msg) => showToast(msg)}
             />
           )
         )}
@@ -927,6 +1043,8 @@ export const App: React.FC = () => {
         journalRows={sheetData?.journalRows || []}
         canInstallApp={canInstallApp}
         isInstallingApp={isInstallingApp}
+        isOnline={isOnline}
+        isStandalone={isStandalone}
         onInstallApp={handleInstallApp}
         onOpenPublicShare={() => {
           setIsSettingsOpen(false);
@@ -963,10 +1081,25 @@ export const App: React.FC = () => {
         onClose={() => setIsShareModalOpen(false)}
       />
 
-      {toastMessage && (
+      {toast && (
         <div className="toast-banner" role="status">
-          <CheckCircle2 size={18} />
-          <span>{toastMessage}</span>
+          <div className="toast-content">
+            <CheckCircle2 size={18} />
+            <span>{toast.message}</span>
+          </div>
+          {toast.undoLabel && toast.onUndo && (
+            <button
+              type="button"
+              className="toast-undo-btn"
+              onClick={() => {
+                const fn = toast.onUndo;
+                setToast(null);
+                fn?.();
+              }}
+            >
+              {toast.undoLabel}
+            </button>
+          )}
         </div>
       )}
     </div>

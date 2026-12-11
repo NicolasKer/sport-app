@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Flame } from 'lucide-react';
+import { formatDateFr, formatTonnageFr, pluralize } from '../utils/formatters';
 
 interface PastSessionSummary {
   date: string;
@@ -130,13 +131,11 @@ export const ConsistencyCalendar: React.FC<ConsistencyCalendarProps> = ({ pastSe
             <span className="kpi-label">
               <Flame size={13} /> Série en cours
             </span>
-            <strong>
-              {weeklyStreak} sem.
-            </strong>
+            <strong>{`${weeklyStreak} sem.`}</strong>
           </div>
           <div className="consistency-kpi">
             <span className="kpi-label">Ce mois-ci</span>
-            <strong>{sessionsThisViewMonth} séances</strong>
+            <strong>{pluralize(sessionsThisViewMonth, 'séance')}</strong>
           </div>
           <div className="consistency-kpi">
             <span className="kpi-label">Total cumulé</span>
@@ -153,9 +152,7 @@ export const ConsistencyCalendar: React.FC<ConsistencyCalendarProps> = ({ pastSe
           >
             <ChevronLeft size={16} />
           </button>
-          <strong>
-            {MONTH_NAMES_FR[viewMonth]} {viewYear}
-          </strong>
+          <strong>{`${MONTH_NAMES_FR[viewMonth]} ${viewYear}`}</strong>
           <button
             type="button"
             className="icon-mini-btn"
@@ -202,10 +199,10 @@ export const ConsistencyCalendar: React.FC<ConsistencyCalendarProps> = ({ pastSe
             {selectedDaySessions.map((s, idx) => (
               <div key={idx} className="calendar-detail-row">
                 <strong>
-                  {selectedDayIso} · {s.sessionName}
+                  {`${formatDateFr(selectedDayIso)} · ${s.sessionName}`}
                 </strong>
                 <span>
-                  {s.totalSets} séries · {Math.round(s.totalTonnage).toLocaleString('fr-FR')} kg
+                  {`${pluralize(s.totalSets, 'série')} · ${formatTonnageFr(s.totalTonnage)} kg`}
                 </span>
               </div>
             ))}

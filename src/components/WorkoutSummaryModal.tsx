@@ -9,6 +9,7 @@ import {
   TrendingUp,
   Trophy,
 } from 'lucide-react';
+import { formatDateFr, formatTonnageFr, formatWeightFr, pluralize } from '../utils/formatters';
 import { shareOrDownloadRecapCard } from '../utils/shareCardGenerator';
 
 export interface WorkoutSummaryData {
@@ -47,13 +48,14 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   onClose,
 }) => {
   const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
 
   if (!summary) return null;
 
   const tonnageDiff =
     summary.previousSessionTonnage !== null && summary.previousSessionTonnage > 0
-      ? summary.totalTonnage - summary.previousSessionTonnage
+      ? Math.round((summary.totalTonnage - summary.previousSessionTonnage) * 10) / 10
       : null;
 
   const tonnageDiffPct =
@@ -64,16 +66,26 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   const handleShareCard = async () => {
     setIsGenerating(true);
     setShareStatus(null);
+    setShareError(null);
+    let timeoutId: number | undefined;
     try {
-      const res = await shareOrDownloadRecapCard(summary, profileName);
+      const res = await Promise.race([
+        shareOrDownloadRecapCard(summary, profileName),
+        new Promise<never>((_, reject) => {
+          timeoutId = window.setTimeout(() => reject(new Error('Délai dépassé')), 5000);
+        }),
+      ]);
       if (res.method === 'share') {
         setShareStatus('✅ Carte partagée !');
       } else if (res.method === 'download') {
         setShareStatus('📥 Image PNG téléchargée !');
+      } else if (res.method === 'cancelled') {
+        setShareStatus('Partage annulé.');
       }
     } catch {
-      setShareStatus('Impossible de générer l’image.');
+      setShareError("⚠️ Impossible de générer l'image. Réessaie.");
     } finally {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
       setIsGenerating(false);
     }
   };
@@ -88,6 +100,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           Séance {summary.sessionName} Terminée !
         </h2>
         <p className="summary-sub">
+          {formatDateFr(summary.date)} ·{' '}
           {summary.syncModeLabel
             ? summary.syncModeLabel
             : summary.syncedOk
@@ -103,9 +116,11 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
             <div className="summary-stat-val">
               {summary.durationMinutes !== null
                 ? formatWorkoutDuration(summary.durationMinutes)
-                : `${summary.exercisesCount || '—'} exos`}
+                : pluralize(summary.exercisesCount || 0, 'exo')}
             </div>
-            <div className="summary-stat-meta">{summary.totalSets} séries validées</div>
+            <div className="summary-stat-meta">
+              {pluralize(summary.totalSets, 'série validée', 'séries validées')}
+            </div>
           </div>
 
           <div className="summary-stat-card highlight">
@@ -113,7 +128,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
               <Flame size={14} /> Tonnage Total
             </div>
             <div className="summary-stat-val">
-              {summary.totalTonnage.toLocaleString('fr-FR')} kg
+              {formatTonnageFr(summary.totalTonnage)} kg
             </div>
             {tonnageDiff !== null && (
               <div
@@ -122,10 +137,10 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 }`}
               >
                 <TrendingUp size={12} />{' '}
-                {tonnageDiff >= 0 ? `+${tonnageDiff}` : tonnageDiff} kg (
+                {tonnageDiff >= 0 ? `+${formatTonnageFr(tonnageDiff)}` : formatTonnageFr(tonnageDiff)} kg (
                 {tonnageDiffPct !== null && tonnageDiffPct >= 0
-                  ? `+${tonnageDiffPct}%`
-                  : `${tonnageDiffPct}%`}{' '}
+                  ? `+${String(tonnageDiffPct).replace('.', ',')}%`
+                  : `${String(tonnageDiffPct).replace('.', ',')}%`}{' '}
                 vs dernière)
               </div>
             )}
@@ -140,7 +155,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
             <div className="summary-chips">
               {summary.newRecords.map((pr) => (
                 <span key={pr.exercise} className="summary-chip pr-chip">
-                  🔥 {pr.exercise.split('(')[0].trim()} : {pr.weightKg}kg × {pr.reps}
+                  🔥 {pr.exercise.split('(')[0].trim()} : {formatWeightFr(pr.weightKg)} kg × {pr.reps}
                 </span>
               ))}
             </div>
@@ -177,6 +192,12 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           {shareStatus && (
             <div style={{ fontSize: '0.78rem', color: '#34d399', fontWeight: 600 }}>
               {shareStatus}
+            </div>
+          )}
+
+          {shareError && (
+            <div role="alert" style={{ fontSize: '0.78rem', color: '#fda4af', fontWeight: 600 }}>
+              {shareError}
             </div>
           )}
 

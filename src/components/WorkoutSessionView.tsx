@@ -29,6 +29,21 @@ import {
 } from '../types/workout';
 import { getSoundEnabled, setSoundEnabled } from '../services/sheetsApi';
 import { unlockAudioContext } from '../utils/audioAlert';
+import {
+  EXTREME_REPS,
+  EXTREME_WEIGHT_KG,
+  formatDateFr,
+  formatTonnageFr,
+  formatWeightFr,
+  isDurationExercise,
+  MAX_DURATION_SEC,
+  MAX_REPS,
+  MAX_WEIGHT_KG,
+  MIN_DURATION_SEC,
+  parseDurationSecondsTarget,
+  parseFrenchDecimal,
+  pluralize,
+} from '../utils/formatters';
 import { estimateRemainingSessionMinutes } from '../utils/workoutEstimator';
 import { RestTimer } from './RestTimer';
 import { formatWorkoutDuration } from './WorkoutSummaryModal';
@@ -37,6 +52,8 @@ interface WorkoutSessionViewProps {
   session: ActiveWorkoutSession;
   syncStatusText: string;
   isSyncing: boolean;
+  isCloudMode: boolean;
+  isOnline: boolean;
   onUpdateSession: (updated: ActiveWorkoutSession, triggerSync?: boolean) => void;
   onFinishWorkout: () => void;
   onExitWithoutFinishing: () => void;
@@ -83,12 +100,12 @@ function getWeightBreakdownHint(exerciseName: string, weightKg: number): string 
 
   if (isDumbbellDual) {
     const perHand = Math.round((weightKg / 2) * 100) / 100;
-    return `🏋️ 2 × ${String(perHand).replace('.', ',')} kg / main`;
+    return `🏋️ 2 × ${formatWeightFr(perHand)} kg / main`;
   }
 
   if (n.includes('presse à cuisses')) {
     const perSide = Math.round((weightKg / 2) * 100) / 100;
-    return `⚙️ 2 × ${String(perSide).replace('.', ',')} kg / côté`;
+    return `⚙️ 2 × ${formatWeightFr(perSide)} kg / côté`;
   }
 
   return null;
@@ -127,6 +144,8 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
   session,
   syncStatusText,
   isSyncing,
+  isCloudMode,
+  isOnline,
   onUpdateSession,
   onFinishWorkout,
   onExitWithoutFinishing,
@@ -141,10 +160,15 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
     session.exercises.length === 0
   );
   const [newExName, setNewExName] = useState<string>('');
-  const [newExSetsCount, setNewExSetsCount] = useState<number>(3);
+  const [newExSetsRaw, setNewExSetsRaw] = useState<string>('3');
   const [newExTargetReps, setNewExTargetReps] = useState<string>('10-12');
   const [showWarmups, setShowWarmups] = useState<boolean>(false);
   const [completedWarmups, setCompletedWarmups] = useState<Record<string, boolean>>({});
+  const [weightDrafts, setWeightDrafts] = useState<Record<string, string>>({});
+  const [repsDrafts, setRepsDrafts] = useState<Record<string, string>>({});
+  const [setErrors, setSetErrors] = useState<Record<string, string>>({});
+  const [extremeConfirmKey, setExtremeConfirmKey] = useState<string | null>(null);
+  const [showFinishConfirm, setShowFinishConfirm] = useState<boolean>(false);
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => getSoundEnabled());
   const [wakeLockEnabled, setWakeLockEnabled] = useState<boolean>(true);
   const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
@@ -265,8 +289,34 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
     setTimerTotalSec((prev) => Math.max(15, prev + deltaSec));
   };
 
+  const clearWeightDraftsFrom = (exIndex: number, startSetIdx: number) => {
+    setWeightDrafts((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const k of Object.keys(next)) {
+        if (k.startsWith(`${exIndex}-`)) {
+          const sIdx = parseInt(k.split('-')[1], 10);
+          if (sIdx >= startSetIdx) {
+            delete next[k];
+            changed = true;
+          }
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const clearSetError = (key: string) => {
+    setSetErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
   const updateSetWeightWithCascade = (exIndex: number, setIndex: number, newWeight: number) => {
-    const cleanWeight = Math.max(0, Number(newWeight.toFixed(2)));
+    const cleanWeight = Math.min(MAX_WEIGHT_KG, Math.max(0, Number(newWeight.toFixed(2))));
     const nextExercises = session.exercises.map((ex, i) => {
       if (i !== exIndex) return ex;
       const nextSets = ex.sets.map((s, si) => {
@@ -327,11 +377,65 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
     onUpdateSession({ ...session, exercises: nextExercises }, false);
   };
 
-  const handleToggleCompleteSet = (exIndex: number, setIndex: number) => {
+  const handleToggleCompleteSet = (
+    exIndex: number,
+    setIndex: number,
+    confirmedExtreme = false
+  ) => {
     unlockAudioContext();
     const ex = session.exercises[exIndex];
     const targetSet = ex.sets[setIndex];
     const willComplete = !targetSet.completed;
+    const setKey = `${exIndex}-${setIndex}`;
+
+    if (willComplete && !ex.isCardio) {
+      const isTimed = isDurationExercise(ex.exerciseName, ex.targetReps);
+      const w = targetSet.weightKg || 0;
+      const r = targetSet.reps || 0;
+
+      if (isTimed) {
+        if (r < MIN_DURATION_SEC || r > MAX_DURATION_SEC) {
+          setSetErrors((prev) => ({
+            ...prev,
+            [setKey]: `Saisis une durée entre ${MIN_DURATION_SEC} et ${MAX_DURATION_SEC} secondes.`,
+          }));
+          return;
+        }
+        if (w < 0 || w > MAX_WEIGHT_KG) {
+          setSetErrors((prev) => ({
+            ...prev,
+            [setKey]: `Le lest doit être compris entre 0 et ${MAX_WEIGHT_KG} kg.`,
+          }));
+          return;
+        }
+      } else {
+        if (r < 1) {
+          setSetErrors((prev) => ({
+            ...prev,
+            [setKey]: 'Saisis au moins 1 répétition pour valider cette série.',
+          }));
+          return;
+        }
+        if (r > MAX_REPS || w < 0 || w > MAX_WEIGHT_KG) {
+          setSetErrors((prev) => ({
+            ...prev,
+            [setKey]: `Valeurs autorisées : 0–${MAX_WEIGHT_KG} kg et 1–${MAX_REPS} reps.`,
+          }));
+          return;
+        }
+      }
+
+      if (!confirmedExtreme && (w > EXTREME_WEIGHT_KG || (!isTimed && r > EXTREME_REPS))) {
+        clearSetError(setKey);
+        setExtremeConfirmKey(setKey);
+        return;
+      }
+    }
+
+    clearSetError(setKey);
+    if (extremeConfirmKey === setKey) {
+      setExtremeConfirmKey(null);
+    }
 
     const updatedSets = ex.sets.map((s, si) =>
       si === setIndex
@@ -443,15 +547,34 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
   const handleAddCustomExercise = (presetName?: string) => {
     const clean = (presetName ?? newExName).trim();
     if (!clean) return;
-    const setsCount = Math.max(1, Math.min(10, newExSetsCount || 3));
-    const targetReps = newExTargetReps.trim() || '10-12';
-    const isCardio = clean.toLowerCase().includes('cardio') || targetReps.toLowerCase().includes('min');
+    const parsedSets = parseInt(newExSetsRaw, 10);
+    const setsCount = Number.isFinite(parsedSets) ? Math.max(1, Math.min(10, parsedSets)) : 3;
+    const isCardio =
+      clean.toLowerCase().includes('cardio') ||
+      (!presetName && newExTargetReps.toLowerCase().includes('min'));
+    const isTimed =
+      !isCardio && isDurationExercise(clean, presetName ? undefined : newExTargetReps);
+    const targetReps = isCardio
+      ? presetName
+        ? '20-25 min'
+        : newExTargetReps.trim() || '20-25 min'
+      : isTimed
+      ? !presetName && newExTargetReps.trim() && newExTargetReps.trim() !== '10-12'
+        ? newExTargetReps.trim()
+        : '45-60s'
+      : newExTargetReps.trim() || '10-12';
+    const defaultTimedSec = parseDurationSecondsTarget(targetReps);
+
     const sets: ActiveSetState[] = Array.from({ length: isCardio ? 1 : setsCount }, (_, idx) => ({
       setNumber: idx + 1,
-      weightKg: isCardio ? 0 : 20,
-      reps: isCardio ? 1 : parseInt(targetReps.split('-')[0], 10) || 10,
+      weightKg: isCardio || isTimed ? 0 : 20,
+      reps: isCardio
+        ? 1
+        : isTimed
+        ? defaultTimedSec
+        : parseInt(targetReps.split('-')[0], 10) || 10,
       targetReps,
-      rir: isCardio ? '-' : '1-2',
+      rir: isCardio || isTimed ? '-' : '1-2',
       feeling: 'Modéré',
       completed: false,
       notes: '',
@@ -462,9 +585,9 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
       codePrefix: `+${session.exercises.length + 1}`,
       supersetGroup: null,
       targetReps,
-      rir: isCardio ? '-' : '1-2',
-      restSeconds: 90,
-      restLabel: "1'30",
+      rir: isCardio || isTimed ? '-' : '1-2',
+      restSeconds: isTimed ? 60 : 90,
+      restLabel: isTimed ? "1'00" : "1'30",
       instructions: 'Exercice hors-programme ajouté à la séance',
       isCardio,
       levelValidated: false,
@@ -477,6 +600,8 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
     setActiveExIdx(nextExercises.length - 1);
     setShowAddExerciseModal(false);
     setNewExName('');
+    setNewExSetsRaw('3');
+    setNewExTargetReps('10-12');
   };
 
   const handleTogglePalier = () => {
@@ -554,7 +679,7 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
 
           <div className="workout-title-block">
             <div className="workout-session-pill">
-              <span>{session.date}</span>
+              <span>{formatDateFr(session.date)}</span>
               {session.isPreCreatedInSheet && (
                 <span className="sheet-linked-tag">Lignes Sheet liées</span>
               )}
@@ -564,13 +689,31 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
 
           <button
             type="button"
-            className="sync-pill-btn"
-            onClick={() => onUpdateSession(session, true)}
-            disabled={isSyncing}
-            title="Synchroniser maintenant avec Google Sheets"
+            className={`sync-pill-btn ${!isOnline ? 'offline' : ''}`}
+            onClick={() => {
+              if (isCloudMode && isOnline) {
+                onUpdateSession(session, true);
+              }
+            }}
+            disabled={isSyncing || !isCloudMode || !isOnline}
+            title={
+              !isOnline
+                ? 'Appareil hors-ligne — sauvegarde locale active'
+                : isCloudMode
+                ? 'Synchroniser maintenant avec Google Sheets'
+                : 'Mode Local : sauvegarde automatique sur cet appareil'
+            }
           >
             <CloudUpload size={16} className={isSyncing ? 'spin' : ''} />
-            <span>{isSyncing ? 'Synchro...' : syncStatusText}</span>
+            <span>
+              {!isOnline
+                ? 'Hors-ligne'
+                : !isCloudMode
+                ? 'Mode Local'
+                : isSyncing
+                ? 'Synchro...'
+                : syncStatusText}
+            </span>
           </button>
         </div>
 
@@ -649,7 +792,7 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
               >
                 <span className="ex-rail-code">{ex.codePrefix}</span>
                 <span className="ex-rail-name">
-                  {ex.exerciseName.split('(')[0].trim().slice(0, 18)}
+                  {ex.exerciseName.split('(')[0].trim()}
                 </span>
                 <span className="ex-rail-count">
                   {isAllDone ? <Check size={13} /> : `${doneCount}/${ex.sets.length}`}
@@ -890,11 +1033,11 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
             <div className="last-perf-banner">
               <div className="last-perf-header">
                 <span className="last-perf-title">
-                  <History size={14} /> Dernière séance ({currentEx.lastSessionSummary.date})
+                  <History size={14} /> Dernière séance ({formatDateFr(currentEx.lastSessionSummary.date)})
                 </span>
                 {currentEx.lastSessionSummary.levelWasValidated && (
                   <span className="overload-badge">
-                    <Sparkles size={13} /> Palier validé : +2.5 kg suggéré !
+                    <Sparkles size={13} /> Palier validé : +2,5 kg suggéré !
                   </span>
                 )}
               </div>
@@ -987,14 +1130,16 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
 
             <div className="field-group" style={{ marginTop: '0.75rem' }}>
               <label htmlFor="cardio-custom-note">
-                Remarque enregistrée dans le Google Sheet (Col M)
+                {isCloudMode
+                  ? 'Remarque enregistrée dans le Google Sheet (Col M)'
+                  : 'Remarque enregistrée sur le cardio (optionnel)'}
               </label>
               <input
                 id="cardio-custom-note"
                 name="cardioCustomNote"
                 type="text"
                 value={currentEx.exerciseNotes}
-                placeholder="Ex: Effectué 25 min à 5,3 km/h à 10%"
+                placeholder="Ex : 25 min à 5,3 km/h à 10 %"
                 onChange={(e) => handleExerciseNotesChange(e.target.value)}
                 onBlur={(e) => handleExerciseNotesChange(e.target.value, true)}
               />
@@ -1016,10 +1161,23 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
         ) : (
           <section className="sets-list">
             {currentEx.sets.map((s, setIdx) => {
+              const isTimed = isDurationExercise(
+                currentEx.exerciseName,
+                s.targetReps || currentEx.targetReps
+              );
               const setTonnage = Math.round((s.weightKg || 0) * (s.reps || 0) * 10) / 10;
+              const setKey = `${activeExIdx}-${setIdx}`;
               const weightInputId = `weight-${activeExIdx}-${setIdx}`;
               const repsInputId = `reps-${activeExIdx}-${setIdx}`;
               const feelGroupName = `feeling-${activeExIdx}-${setIdx}`;
+              const displayedWeight =
+                weightDrafts[setKey] !== undefined
+                  ? weightDrafts[setKey]
+                  : formatWeightFr(s.weightKg);
+              const displayedReps =
+                repsDrafts[setKey] !== undefined ? repsDrafts[setKey] : String(s.reps ?? 0);
+              const setError = setErrors[setKey];
+              const isAskingExtreme = extremeConfirmKey === setKey;
 
               return (
                 <div
@@ -1030,7 +1188,9 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
                     <div className="set-badge-wrap">
                       <span className="set-number-badge">Série {s.setNumber}</span>
                       <span className="set-target-mini">
-                        Cible : {s.targetReps} reps · RIR {s.rir}
+                        {isTimed
+                          ? `Cible : ${s.targetReps}`
+                          : `Cible : ${s.targetReps} reps · RIR ${s.rir}`}
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
@@ -1039,7 +1199,11 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
                           {getWeightBreakdownHint(currentEx.exerciseName, s.weightKg)}
                         </span>
                       )}
-                      <span className="set-tonnage-pill">{setTonnage} kg</span>
+                      <span className="set-tonnage-pill">
+                        {isTimed && (s.weightKg || 0) === 0
+                          ? `Durée : ${s.reps} s`
+                          : `Volume : ${formatTonnageFr(setTonnage)} kg`}
+                      </span>
                     </div>
                   </div>
 
@@ -1048,7 +1212,8 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
                     <div className="stepper-box weight-box">
                       <label htmlFor={weightInputId} className="stepper-label weight-label">
                         <span className="stepper-label-main">
-                          <Dumbbell size={13} className="stepper-label-icon" /> Charge
+                          <Dumbbell size={13} className="stepper-label-icon" />{' '}
+                          {isTimed ? 'Lest (PDC)' : 'Charge'}
                         </span>
                         <span className="stepper-unit-badge weight-badge">kg</span>
                       </label>
@@ -1056,12 +1221,19 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
                         <button
                           type="button"
                           className="step-btn weight-step-btn"
-                          onClick={() =>
-                            updateSetWeightWithCascade(activeExIdx, setIdx, s.weightKg - 2.5)
-                          }
+                          onClick={() => {
+                            clearWeightDraftsFrom(activeExIdx, setIdx);
+                            clearSetError(setKey);
+                            setExtremeConfirmKey(null);
+                            updateSetWeightWithCascade(
+                              activeExIdx,
+                              setIdx,
+                              Math.max(0, s.weightKg - 2.5)
+                            );
+                          }}
                           aria-label="Diminuer la charge de 2,5 kg"
                         >
-                          -2.5
+                          −2,5
                         </button>
                         <input
                           id={weightInputId}
@@ -1069,51 +1241,101 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
                           type="text"
                           inputMode="decimal"
                           className="stepper-input weight-input"
-                          value={s.weightKg}
+                          value={displayedWeight}
                           onChange={(e) => {
-                            const val = e.target.value.replace(',', '.');
-                            const num = parseFloat(val);
-                            updateSetWeightWithCascade(
-                              activeExIdx,
-                              setIdx,
-                              isNaN(num) ? 0 : num
-                            );
+                            const cleaned = e.target.value.replace(/[^0-9.,]/g, '');
+                            setWeightDrafts((prev) => ({ ...prev, [setKey]: cleaned }));
+                            setExtremeConfirmKey(null);
+                            if (cleaned === '') {
+                              clearSetError(setKey);
+                              updateSetWeightWithCascade(activeExIdx, setIdx, 0);
+                              return;
+                            }
+                            const num = parseFrenchDecimal(cleaned);
+                            if (num === null) return;
+                            if (num > MAX_WEIGHT_KG) {
+                              setWeightDrafts((prev) => ({
+                                ...prev,
+                                [setKey]: formatWeightFr(MAX_WEIGHT_KG),
+                              }));
+                              setSetErrors((prev) => ({
+                                ...prev,
+                                [setKey]: `Charge plafonnée à ${MAX_WEIGHT_KG} kg max.`,
+                              }));
+                              updateSetWeightWithCascade(activeExIdx, setIdx, MAX_WEIGHT_KG);
+                            } else {
+                              clearSetError(setKey);
+                              updateSetWeightWithCascade(activeExIdx, setIdx, num);
+                            }
+                          }}
+                          onBlur={() => {
+                            setWeightDrafts((prev) => {
+                              if (!(setKey in prev)) return prev;
+                              const next = { ...prev };
+                              delete next[setKey];
+                              return next;
+                            });
                           }}
                         />
                         <button
                           type="button"
                           className="step-btn weight-step-btn"
-                          onClick={() =>
-                            updateSetWeightWithCascade(activeExIdx, setIdx, s.weightKg + 2.5)
-                          }
+                          onClick={() => {
+                            clearWeightDraftsFrom(activeExIdx, setIdx);
+                            clearSetError(setKey);
+                            setExtremeConfirmKey(null);
+                            updateSetWeightWithCascade(
+                              activeExIdx,
+                              setIdx,
+                              Math.min(MAX_WEIGHT_KG, s.weightKg + 2.5)
+                            );
+                          }}
                           aria-label="Augmenter la charge de 2,5 kg"
                         >
-                          +2.5
+                          +2,5
                         </button>
                       </div>
                     </div>
 
-                    {/* Reps Control */}
+                    {/* Reps or Duration Control */}
                     <div className="stepper-box reps-box">
                       <label htmlFor={repsInputId} className="stepper-label reps-label">
                         <span className="stepper-label-main">
-                          <Repeat size={13} className="stepper-label-icon" /> Répétitions
+                          <Repeat size={13} className="stepper-label-icon" />{' '}
+                          {isTimed ? 'Durée' : 'Répétitions'}
                         </span>
-                        <span className="stepper-unit-badge reps-badge">reps</span>
+                        <span className="stepper-unit-badge reps-badge">
+                          {isTimed ? 'sec' : 'reps'}
+                        </span>
                       </label>
                       <div className="stepper-row">
                         <button
                           type="button"
                           className="step-btn reps-step-btn"
-                          onClick={() =>
+                          onClick={() => {
+                            setRepsDrafts((prev) => {
+                              if (!(setKey in prev)) return prev;
+                              const next = { ...prev };
+                              delete next[setKey];
+                              return next;
+                            });
+                            clearSetError(setKey);
+                            setExtremeConfirmKey(null);
+                            const step = isTimed ? 5 : 1;
+                            const minAllowed = isTimed ? MIN_DURATION_SEC : 1;
                             updateSet(activeExIdx, setIdx, (prev) => ({
                               ...prev,
-                              reps: Math.max(0, prev.reps - 1),
-                            }))
+                              reps:
+                                prev.reps <= minAllowed
+                                  ? minAllowed
+                                  : Math.max(minAllowed, prev.reps - step),
+                            }));
+                          }}
+                          aria-label={
+                            isTimed ? 'Diminuer la durée de 5 secondes' : 'Diminuer les répétitions de 1'
                           }
-                          aria-label="Diminuer les répétitions de 1"
                         >
-                          -1
+                          {isTimed ? '−5s' : '−1'}
                         </button>
                         <input
                           id={repsInputId}
@@ -1121,31 +1343,103 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
                           type="text"
                           inputMode="numeric"
                           className="stepper-input reps-input"
-                          value={s.reps}
+                          value={displayedReps}
                           onChange={(e) => {
-                            const num = parseInt(e.target.value, 10);
-                            updateSet(activeExIdx, setIdx, (prev) => ({
-                              ...prev,
-                              reps: isNaN(num) ? 0 : num,
-                            }));
+                            const digits = e.target.value.replace(/[^0-9]/g, '');
+                            setRepsDrafts((prev) => ({ ...prev, [setKey]: digits }));
+                            setExtremeConfirmKey(null);
+                            if (digits === '') {
+                              clearSetError(setKey);
+                              updateSet(activeExIdx, setIdx, (prev) => ({ ...prev, reps: 0 }));
+                              return;
+                            }
+                            const num = parseInt(digits, 10);
+                            if (!Number.isFinite(num)) return;
+                            const maxLimit = isTimed ? MAX_DURATION_SEC : MAX_REPS;
+                            if (num > maxLimit) {
+                              setRepsDrafts((prev) => ({ ...prev, [setKey]: String(maxLimit) }));
+                              setSetErrors((prev) => ({
+                                ...prev,
+                                [setKey]: isTimed
+                                  ? `Durée plafonnée à ${MAX_DURATION_SEC} s max.`
+                                  : `Maximum ${MAX_REPS} répétitions.`,
+                              }));
+                              updateSet(activeExIdx, setIdx, (prev) => ({
+                                ...prev,
+                                reps: maxLimit,
+                              }));
+                            } else {
+                              clearSetError(setKey);
+                              updateSet(activeExIdx, setIdx, (prev) => ({ ...prev, reps: num }));
+                            }
+                          }}
+                          onBlur={() => {
+                            setRepsDrafts((prev) => {
+                              if (!(setKey in prev)) return prev;
+                              const next = { ...prev };
+                              delete next[setKey];
+                              return next;
+                            });
                           }}
                         />
                         <button
                           type="button"
                           className="step-btn reps-step-btn"
-                          onClick={() =>
+                          onClick={() => {
+                            setRepsDrafts((prev) => {
+                              if (!(setKey in prev)) return prev;
+                              const next = { ...prev };
+                              delete next[setKey];
+                              return next;
+                            });
+                            clearSetError(setKey);
+                            setExtremeConfirmKey(null);
+                            const step = isTimed ? 5 : 1;
+                            const maxLimit = isTimed ? MAX_DURATION_SEC : MAX_REPS;
                             updateSet(activeExIdx, setIdx, (prev) => ({
                               ...prev,
-                              reps: prev.reps + 1,
-                            }))
+                              reps: Math.min(maxLimit, prev.reps + step),
+                            }));
+                          }}
+                          aria-label={
+                            isTimed ? 'Augmenter la durée de 5 secondes' : 'Augmenter les répétitions de 1'
                           }
-                          aria-label="Augmenter les répétitions de 1"
                         >
-                          +1
+                          {isTimed ? '+5s' : '+1'}
                         </button>
                       </div>
                     </div>
                   </div>
+
+                  {setError && (
+                    <div className="set-inline-error" role="alert">
+                      ⚠️ {setError}
+                    </div>
+                  )}
+
+                  {isAskingExtreme && (
+                    <div className="set-extreme-confirm" role="alert">
+                      <span>
+                        ⚠️ Valeur élevée ({formatWeightFr(s.weightKg)} kg × {s.reps}). Confirmer ?
+                      </span>
+                      <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="confirm-extreme-btn"
+                          onClick={() => handleToggleCompleteSet(activeExIdx, setIdx, true)}
+                        >
+                          Confirmer
+                        </button>
+                        <button
+                          type="button"
+                          className="cancel-del-btn"
+                          onClick={() => setExtremeConfirmKey(null)}
+                        >
+                          Corriger
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Feeling selector + Validate Set button */}
                   <div className="set-bottom-row">
@@ -1215,10 +1509,10 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
             <div className="palier-row">
               <div>
                 <div className="palier-title">
-                  <Trophy size={16} /> Validation Palier (Colonne L)
+                  <Trophy size={16} /> Validation Palier
                 </div>
                 <div className="palier-desc">
-                  Active si toutes les séries cibles sont validées pour augmenter la charge à la prochaine séance
+                  Active si toutes les séries cibles sont validées pour augmenter la charge (+2,5 kg) à la prochaine séance
                 </div>
               </div>
               <button
@@ -1233,13 +1527,13 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
 
             <div className="field-group" style={{ marginTop: '0.85rem' }}>
               <label htmlFor={`ex-notes-${activeExIdx}`}>
-                Remarques sur l'exercice (ex: 2 haltères de 15 kg, réglage siège...)
+                Remarques sur l&apos;exercice (ex : haltères 15 kg, réglage siège...)
               </label>
               <input
                 id={`ex-notes-${activeExIdx}`}
                 name={`exNotes_${activeExIdx}`}
                 type="text"
-                placeholder="Ajouter une remarque (Colonne M du Sheet)..."
+                placeholder="Ajouter une remarque..."
                 value={currentEx.exerciseNotes}
                 onChange={(e) => handleExerciseNotesChange(e.target.value, false)}
                 onBlur={(e) => handleExerciseNotesChange(e.target.value, true)}
@@ -1282,26 +1576,103 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
           style={{
             width: '100%',
             marginTop: '0.25rem',
-            opacity: stats.completedSets === 0 ? 0.5 : 1,
           }}
           disabled={stats.completedSets === 0}
-          onClick={() => {
-            try {
-              confetti({ particleCount: 120, spread: 90, origin: { y: 0.6 } });
-            } catch {
-              // Ignore
-            }
-            onFinishWorkout();
-          }}
+          onClick={() => setShowFinishConfirm(true)}
         >
           <Dumbbell size={18} />{' '}
           {stats.completedSets === 0
             ? 'Valide au moins 1 série pour enregistrer'
-            : `Terminer & Synchroniser la séance (${stats.completedSets} séries)`}
+            : isCloudMode
+            ? `Terminer & Synchroniser (${pluralize(stats.completedSets, 'série')})`
+            : `Terminer la séance (${pluralize(stats.completedSets, 'série')})`}
         </button>
           </>
         )}
       </main>
+
+      {/* Finish Workout Confirmation Modal */}
+      {showFinishConfirm && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="finish-confirm-title"
+          onClick={() => setShowFinishConfirm(false)}
+        >
+          <div className="modal-sheet confirm-dialog-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 id="finish-confirm-title">🏁 Clôturer la séance ?</h2>
+              <button
+                type="button"
+                className="icon-ghost-btn"
+                onClick={() => setShowFinishConfirm(false)}
+                aria-label="Fermer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="confirm-summary-rows">
+              <div className="confirm-summary-row">
+                <span>Séries validées</span>
+                <strong>
+                  {stats.completedSets} / {stats.totalSets}
+                </strong>
+              </div>
+              <div className="confirm-summary-row">
+                <span>Volume total</span>
+                <strong>{formatTonnageFr(stats.totalTonnage)} kg</strong>
+              </div>
+              <div className="confirm-summary-row">
+                <span>Destination</span>
+                <strong>
+                  {isCloudMode
+                    ? isOnline
+                      ? 'Google Sheet (+ cache local)'
+                      : 'Cache local (envoi au retour réseau)'
+                    : 'Mémoire locale de cet appareil'}
+                </strong>
+              </div>
+            </div>
+
+            {stats.completedSets < stats.totalSets && (
+              <div className="local-backup-warn" style={{ marginTop: '0.75rem' }}>
+                ⚠️ {pluralize(stats.totalSets - stats.completedSets, 'série non validée', 'séries non validées')} ne
+                seront pas enregistrées.
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '0.55rem', marginTop: '1rem' }}>
+              <button
+                type="button"
+                className="secondary-btn"
+                style={{ flex: 1, justifyContent: 'center', minHeight: '48px' }}
+                onClick={() => setShowFinishConfirm(false)}
+              >
+                Continuer la séance
+              </button>
+              <button
+                type="button"
+                className="primary-validate-btn"
+                style={{ flex: 1, marginTop: 0 }}
+                onClick={() => {
+                  setShowFinishConfirm(false);
+                  try {
+                    confetti({ particleCount: 120, spread: 90, origin: { y: 0.6 } });
+                  } catch {
+                    // Ignore
+                  }
+                  onFinishWorkout();
+                }}
+              >
+                <CheckCircle2 size={18} />
+                <span>Confirmer</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Auto Rest Timer */}
       <RestTimer
@@ -1335,7 +1706,7 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
             </div>
 
             <div className="swap-picker-title" style={{ marginBottom: '0.45rem' }}>
-              Suggestions rapides :
+              Ajout rapide en 1 tap :
             </div>
             <div className="swap-picker-chips" style={{ marginBottom: '0.9rem' }}>
               {[
@@ -1352,7 +1723,7 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
                   key={sug}
                   type="button"
                   className="swap-chip-btn"
-                  onClick={() => setNewExName(sug)}
+                  onClick={() => handleAddCustomExercise(sug)}
                 >
                   + {sug}
                 </button>
@@ -1360,34 +1731,42 @@ export const WorkoutSessionView: React.FC<WorkoutSessionViewProps> = ({
             </div>
 
             <div className="field-group" style={{ marginBottom: '0.75rem' }}>
-              <label htmlFor="custom-ex-name">Nom de l'exercice ou de la machine</label>
+              <label htmlFor="custom-ex-name">Ou saisis un exercice personnalisé</label>
               <input
                 id="custom-ex-name"
                 type="text"
-                placeholder="Ex: Leg Extension, Hip Thrust, Dips..."
+                placeholder="Ex : Leg Extension, Hip Thrust..."
                 value={newExName}
-                onChange={(e) => setNewExName(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewExName(val);
+                  if (isDurationExercise(val) && newExTargetReps === '10-12') {
+                    setNewExTargetReps('45-60s');
+                  }
+                }}
               />
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem', marginBottom: '1rem' }}>
               <div className="field-group">
-                <label htmlFor="custom-ex-sets">Nombre de séries</label>
+                <label htmlFor="custom-ex-sets">Nombre de séries (1–10)</label>
                 <input
                   id="custom-ex-sets"
                   type="number"
                   min={1}
                   max={10}
-                  value={newExSetsCount}
-                  onChange={(e) => setNewExSetsCount(parseInt(e.target.value, 10) || 3)}
+                  value={newExSetsRaw}
+                  onChange={(e) => setNewExSetsRaw(e.target.value)}
                 />
               </div>
               <div className="field-group">
-                <label htmlFor="custom-ex-reps">Cible Reps</label>
+                <label htmlFor="custom-ex-reps">
+                  {isDurationExercise(newExName, newExTargetReps) ? 'Cible durée' : 'Cible Reps'}
+                </label>
                 <input
                   id="custom-ex-reps"
                   type="text"
-                  placeholder="10-12"
+                  placeholder={isDurationExercise(newExName) ? '45-60s' : '10-12'}
                   value={newExTargetReps}
                   onChange={(e) => setNewExTargetReps(e.target.value)}
                 />

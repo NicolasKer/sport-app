@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
 import { parseRestSeconds } from '../services/sheetsApi';
 import { ProgramExercise, ProgramTemplate } from '../types/workout';
+import { isDurationExercise } from '../utils/formatters';
 import { estimateTemplateDurationMinutes } from '../utils/workoutEstimator';
 import { formatWorkoutDuration } from './WorkoutSummaryModal';
 
@@ -21,6 +22,7 @@ interface EditableExerciseDraft {
   codePrefix: string;
   name: string;
   setsCount: number;
+  setsCountRaw: string;
   targetReps: string;
   rir: string;
   restLabel: string;
@@ -50,6 +52,7 @@ function createEmptyExercise(index: number): EditableExerciseDraft {
     codePrefix: String(index + 1),
     name: '',
     setsCount: 3,
+    setsCountRaw: '3',
     targetReps: '8-12',
     rir: '1-2',
     restLabel: "1'30",
@@ -97,6 +100,7 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
             codePrefix: ex.codePrefix || String(idx + 1),
             name: ex.name,
             setsCount: ex.setsCount || 3,
+            setsCountRaw: String(ex.setsCount || 3),
             targetReps: ex.targetReps || '8-12',
             rir: ex.rir || '1-2',
             restLabel: ex.restLabel || "1'30",
@@ -163,6 +167,7 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
     () =>
       estimateTemplateDurationMinutes(
         exercises.map((ex) => ({
+          name: ex.name,
           setsCount: Math.max(1, Number(ex.setsCount) || 1),
           targetReps: ex.targetReps,
           restSeconds: parseRestSeconds(ex.restLabel),
@@ -215,6 +220,18 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
       return;
     }
 
+    const invalidSetsEx = validExercises.find((ex) => {
+      if (ex.isCardio) return false;
+      const n = parseInt(ex.setsCountRaw, 10);
+      return !Number.isFinite(n) || n < 1 || n > 12;
+    });
+    if (invalidSetsEx) {
+      setErrorMsg(
+        `Le nombre de séries pour « ${invalidSetsEx.name.trim()} » doit être compris entre 1 et 12.`
+      );
+      return;
+    }
+
     const cleanBadge = dayBadge.trim();
     const fullTitle = cleanBadge ? `${cleanBadge} - ${cleanName}` : cleanName;
     const lowerName = cleanName.toLowerCase();
@@ -228,6 +245,7 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
     const mapped: ProgramExercise[] = validExercises.map((ex, idx) => {
       const code = (ex.codePrefix || String(idx + 1)).trim();
       const supMatch = code.match(/^(\d+)[A-Z]$/i);
+      const parsedSets = parseInt(ex.setsCountRaw, 10);
       const restLabel = ex.restLabel.trim() || (ex.isCardio ? '-' : "1'30");
       return {
         rawSessionTitle: fullTitle,
@@ -235,7 +253,7 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
         codePrefix: code,
         supersetGroup: ex.supersetGroup.trim() || (supMatch ? supMatch[1] : null),
         name: ex.name.trim(),
-        setsCount: ex.isCardio ? 1 : Math.max(1, Math.min(12, ex.setsCount || 3)),
+        setsCount: ex.isCardio ? 1 : Math.max(1, Math.min(12, parsedSets || 3)),
         targetReps: ex.targetReps.trim() || (ex.isCardio ? '20-25 min' : '8-12'),
         rir: ex.rir.trim() || (ex.isCardio ? '-' : '1-2'),
         restSeconds: parseRestSeconds(restLabel),
@@ -353,9 +371,18 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
                       type="text"
                       list="popular-exercises-datalist"
                       aria-label={`Nom de l'exercice ${idx + 1}`}
-                      placeholder="Nom de l'exercice ou machine..."
+                      placeholder="Nom de l'exercice"
                       value={ex.name}
-                      onChange={(e) => updateExercise(ex.uid, { name: e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const patch: Partial<EditableExerciseDraft> = { name: val };
+                        if (isDurationExercise(val) && ex.targetReps === '8-12') {
+                          patch.targetReps = '45-60s';
+                          patch.restLabel = "1'00";
+                          patch.rir = '-';
+                        }
+                        updateExercise(ex.uid, patch);
+                      }}
                     />
                   </div>
                   <div className="editor-ex-reorder-btns">
@@ -398,11 +425,24 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
                       min={1}
                       max={12}
                       disabled={ex.isCardio}
-                      value={ex.isCardio ? 1 : ex.setsCount}
-                      onChange={(e) =>
-                        updateExercise(ex.uid, { setsCount: parseInt(e.target.value, 10) || 1 })
-                      }
+                      value={ex.isCardio ? '1' : ex.setsCountRaw}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const n = parseInt(raw, 10);
+                        updateExercise(ex.uid, {
+                          setsCountRaw: raw,
+                          setsCount: Number.isFinite(n) && n >= 1 ? Math.min(12, n) : 0,
+                        });
+                      }}
                     />
+                    {!ex.isCardio &&
+                      (() => {
+                        const n = parseInt(ex.setsCountRaw, 10);
+                        if (!ex.setsCountRaw.trim() || !Number.isFinite(n) || n < 1 || n > 12) {
+                          return <span className="field-inline-warn">Min. 1 (max. 12)</span>;
+                        }
+                        return null;
+                      })()}
                   </div>
                   <div className="field-group">
                     <label htmlFor={`ed-reps-${ex.uid}`}>Cible Reps</label>
@@ -439,7 +479,7 @@ export const ProgramEditorModal: React.FC<ProgramEditorModalProps> = ({
                 <div className="editor-ex-bottom-row">
                   <input
                     type="text"
-                    placeholder="Consignes / notes (optionnel)..."
+                    placeholder="Consignes (optionnel)"
                     aria-label="Consignes"
                     value={ex.instructions}
                     onChange={(e) => updateExercise(ex.uid, { instructions: e.target.value })}

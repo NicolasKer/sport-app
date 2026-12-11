@@ -4,6 +4,14 @@ import { BodyWeightEntry, JournalRow, ProgramTemplate } from '../types/workout';
 import { getSessionDuration, normalizeExerciseKey } from '../services/sheetsApi';
 import { ConsistencyCalendar } from './ConsistencyCalendar';
 import { BodyWeightTracker } from './BodyWeightTracker';
+import {
+  formatDateFr,
+  formatDateShortFr,
+  formatTonnageFr,
+  formatWeightFr,
+  isDurationExercise,
+  pluralize,
+} from '../utils/formatters';
 import { shareOrDownloadRecapCard } from '../utils/shareCardGenerator';
 
 interface HistoryAndStatsViewProps {
@@ -11,6 +19,7 @@ interface HistoryAndStatsViewProps {
   templates: ProgramTemplate[];
   bodyWeightEntries: BodyWeightEntry[];
   profileName?: string;
+  isCloudMode: boolean;
   onEditSession: (date: string, sessionName: string, rows: JournalRow[]) => void;
   onDeleteSession: (date: string, sessionName: string, rows: JournalRow[]) => void;
   onAddBodyWeight: (entry: BodyWeightEntry) => void;
@@ -23,6 +32,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
   templates,
   bodyWeightEntries,
   profileName,
+  isCloudMode,
   onEditSession,
   onDeleteSession,
   onAddBodyWeight,
@@ -32,11 +42,11 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
   const [selectedExerciseName, setSelectedExerciseName] = useState<string | null>(null);
   const [chartMode, setChartMode] = useState<'avgWeight' | 'e1rm' | 'tonnage' | 'maxWeight'>('avgWeight');
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
-  const [selectedSessionType, setSelectedSessionType] = useState<string>('Full Body');
+  const [selectedSessionType, setSelectedSessionType] = useState<string | null>(null);
 
   const computeEpley1RM = (weight: number, reps: number): number => {
-    if (!weight || weight <= 0) return 0;
-    const r = Math.min(20, Math.max(1, reps || 1));
+    if (!weight || weight <= 0 || !reps || reps <= 0) return 0;
+    const r = Math.min(20, Math.max(1, reps));
     if (r === 1) return weight;
     return Math.round(weight * (1 + r / 30) * 10) / 10;
   };
@@ -107,19 +117,21 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
 
     // Group by exercise + date to compute session averages as well
     for (const r of journalRows) {
-      if (!r.weightKg || r.weightKg <= 0) continue;
-      const set1rm = computeEpley1RM(r.weightKg, r.reps || 1);
+      if (!r.weightKg || r.weightKg <= 0 || !r.reps || r.reps <= 0) continue;
+      if (isDurationExercise(r.exercise, r.targetReps)) continue;
+      const set1rm = computeEpley1RM(r.weightKg, r.reps);
+      if (set1rm <= 0) continue;
       const existing = prMap.get(r.exercise);
       if (
         !existing ||
         r.weightKg > existing.maxWeight ||
-        (r.weightKg === existing.maxWeight && (r.reps || 0) > existing.reps)
+        (r.weightKg === existing.maxWeight && r.reps > existing.reps)
       ) {
         prMap.set(r.exercise, {
           exercise: r.exercise,
           avgWeightLatest: r.weightKg,
           maxWeight: r.weightKg,
-          reps: r.reps || 0,
+          reps: r.reps,
           e1rm: Math.max(set1rm, existing?.e1rm || 0),
           date: r.date,
           levelValidated: r.levelValidated,
@@ -150,7 +162,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
     >();
 
     for (const r of journalRows) {
-      if (!r.weightKg || r.weightKg <= 0) continue;
+      if (!r.weightKg || r.weightKg <= 0 || !r.reps || r.reps <= 0) continue;
       if (normalizeExerciseKey(r.exercise) !== targetKey) continue;
 
       if (!byDate.has(r.date)) {
@@ -159,8 +171,8 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
           weights: [],
           avgWeight: r.weightKg,
           maxWeight: r.weightKg,
-          bestReps: r.reps || 0,
-          best1RM: computeEpley1RM(r.weightKg, r.reps || 1),
+          bestReps: r.reps,
+          best1RM: computeEpley1RM(r.weightKg, r.reps),
           sessionTonnage: 0,
           setsText: '',
         });
@@ -170,19 +182,18 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
       const sumW = entry.weights.reduce((acc, w) => acc + w, 0);
       entry.avgWeight = Math.round((sumW / entry.weights.length) * 10) / 10;
 
-      const current1RM = computeEpley1RM(r.weightKg, r.reps || 1);
+      const current1RM = computeEpley1RM(r.weightKg, r.reps);
       if (current1RM > entry.best1RM) {
         entry.best1RM = current1RM;
       }
 
       if (r.weightKg >= entry.maxWeight) {
         entry.maxWeight = r.weightKg;
-        entry.bestReps = r.reps || 0;
+        entry.bestReps = r.reps;
       }
-      entry.sessionTonnage += (r.weightKg || 0) * (r.reps || 0);
-      entry.setsText = entry.setsText
-        ? `${entry.setsText} · ${r.weightKg}×${r.reps || 0}`
-        : `${r.weightKg}×${r.reps || 0}`;
+      entry.sessionTonnage += r.weightKg * r.reps;
+      const setChip = `${formatWeightFr(r.weightKg)}×${r.reps}`;
+      entry.setsText = entry.setsText ? `${entry.setsText} · ${setChip}` : setChip;
     }
 
     return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
@@ -198,9 +209,11 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
     return Array.from(names);
   }, [templates, pastSessions]);
 
-  const effectiveSessionType = availableSessionTypes.includes(selectedSessionType)
-    ? selectedSessionType
-    : availableSessionTypes[0] || 'Upper';
+  const firstSessionWithData = pastSessions.find((s) => s.totalTonnage > 0)?.sessionName;
+  const effectiveSessionType =
+    selectedSessionType && availableSessionTypes.includes(selectedSessionType)
+      ? selectedSessionType
+      : firstSessionWithData || availableSessionTypes[0] || 'Upper';
 
   const sessionTypeProgression = useMemo(() => {
     return pastSessions
@@ -268,12 +281,13 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
 
         <div className="chart-container" style={{ marginBottom: 0 }}>
           {sessionTypeProgression.length === 0 ? (
-            <div className="chart-caption">Aucune séance enregistrée pour {effectiveSessionType}.</div>
+            <div className="chart-caption">{`Aucune séance enregistrée pour ${effectiveSessionType}.`}</div>
           ) : (
             <>
               <div className="chart-caption">
-                Tonnage total soulevé sur <strong>{effectiveSessionType}</strong> (
-                {sessionTypeProgression.length} séance{sessionTypeProgression.length > 1 ? 's' : ''})
+                {'Tonnage total soulevé sur '}
+                <strong>{effectiveSessionType}</strong>
+                {` (${pluralize(sessionTypeProgression.length, 'séance')})`}
               </div>
               <svg viewBox="0 0 320 135" className="progression-svg">
                 {(() => {
@@ -324,7 +338,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
                             fontSize="9.5"
                             fontWeight="700"
                           >
-                            {Math.round(pt.totalTonnage)}kg
+                            {`${formatTonnageFr(pt.totalTonnage)} kg`}
                           </text>
                           <text
                             x={pt.x}
@@ -333,7 +347,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
                             fill="#94a3b8"
                             fontSize="9"
                           >
-                            {pt.date.slice(5)}
+                            {formatDateShortFr(pt.date)}
                           </text>
                         </g>
                       ))}
@@ -351,28 +365,34 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
           <Award size={18} />
           <h2>Records &amp; Progression (touche un exo)</h2>
         </div>
-        <div className="pr-grid">
-          {personalRecords.slice(0, 10).map((pr) => (
-            <button
-              key={pr.exercise}
-              type="button"
-              className="pr-card clickable-pr-card"
-              onClick={() => setSelectedExerciseName(pr.exercise)}
-            >
-              <div className="pr-ex-name">{pr.exercise.split('(')[0].trim()}</div>
-              <div className="pr-main-row">
-                <div className="pr-weight">
-                  {pr.maxWeight} <span>kg</span>
+        {personalRecords.length === 0 ? (
+          <div className="empty-state-card">
+            🏆 Aucun record enregistré pour l&apos;instant. Valide ta première séance pour suivre tes PR et ton 1RM estimé.
+          </div>
+        ) : (
+          <div className="pr-grid">
+            {personalRecords.slice(0, 10).map((pr) => (
+              <button
+                key={pr.exercise}
+                type="button"
+                className="pr-card clickable-pr-card"
+                onClick={() => setSelectedExerciseName(pr.exercise)}
+              >
+                <div className="pr-ex-name">{pr.exercise.split('(')[0].trim()}</div>
+                <div className="pr-main-row">
+                  <div className="pr-weight">
+                    {formatWeightFr(pr.maxWeight)} <span>kg</span>
+                  </div>
+                  <div className="pr-reps-tag">× {pr.reps}</div>
                 </div>
-                <div className="pr-reps-tag">× {pr.reps}</div>
-              </div>
-              <div className="pr-footer-row">
-                <span className="e1rm-pill">1RM ≈ {Math.round(pr.e1rm)} kg</span>
-                <span className="pr-date-tag">{pr.date.slice(5)}</span>
-              </div>
-            </button>
-          ))}
-        </div>
+                <div className="pr-footer-row">
+                  <span className="e1rm-pill">{`1RM ≈ ${formatWeightFr(Math.round(pr.e1rm))} kg`}</span>
+                  <span className="pr-date-tag">{formatDateFr(pr.date)}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="sessions-history-section">
@@ -382,7 +402,12 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
         </div>
 
         <div className="session-history-list">
-          {pastSessions.map((sess) => {
+          {pastSessions.length === 0 ? (
+            <div className="empty-state-card">
+              📋 Aucune séance enregistrée pour le moment. Lance une séance depuis l&apos;onglet Entraînement pour démarrer ton journal.
+            </div>
+          ) : (
+            pastSessions.map((sess) => {
             const sessKey = `${sess.date}_${sess.sessionName}`;
             const isConfirmingDelete = confirmDeleteKey === sessKey;
 
@@ -391,14 +416,14 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
                 <div className="history-session-header">
                   <div>
                     <span className="history-date">
-                      <Calendar size={13} /> {sess.date}
+                      <Calendar size={13} /> {formatDateFr(sess.date)}
                     </span>
                     <h3>{sess.sessionName}</h3>
                   </div>
                   <div className="history-header-actions">
                     <div className="history-tonnage-badge">
                       <Flame size={14} />
-                      <span>{sess.totalTonnage.toLocaleString('fr-FR')} kg</span>
+                      <span>{`${formatTonnageFr(sess.totalTonnage)} kg`}</span>
                     </div>
                     <button
                       type="button"
@@ -433,7 +458,11 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
 
                 {isConfirmingDelete && (
                   <div className="delete-confirm-strip">
-                    <span>Supprimer cette séance du Sheet ?</span>
+                    <span>
+                      {isCloudMode
+                        ? 'Supprimer cette séance du Google Sheet ?'
+                        : 'Supprimer cette séance de ton historique local ?'}
+                    </span>
                     <div style={{ display: 'flex', gap: '0.4rem' }}>
                       <button
                         type="button"
@@ -483,8 +512,14 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
                       <div className="history-ex-badges">
                         {rows.map((r, idx) => (
                           <span key={idx} className="history-set-chip">
-                            {r.weightKg && r.weightKg > 0
-                              ? `${r.weightKg}×${r.reps || 0}`
+                            {isDurationExercise(exName, r.targetReps)
+                              ? `${r.reps || 0} s${
+                                  r.weightKg && r.weightKg > 0
+                                    ? ` (+${formatWeightFr(r.weightKg)} kg)`
+                                    : ''
+                                }`
+                              : r.weightKg && r.weightKg > 0
+                              ? `${formatWeightFr(r.weightKg)} × ${r.reps || 0}`
                               : r.notes
                               ? r.notes.slice(0, 22)
                               : 'Fait'}
@@ -497,7 +532,8 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
               </div>
             </article>
             );
-          })}
+          })
+          )}
         </div>
       </section>
 
@@ -648,7 +684,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
                                 fontSize="10"
                                 fontWeight="700"
                               >
-                                {pt.val}kg
+                                {`${chartMode === 'tonnage' ? formatTonnageFr(pt.val) : formatWeightFr(pt.val)} kg`}
                               </text>
                               <text
                                 x={pt.x}
@@ -657,7 +693,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
                                 fill="#94a3b8"
                                 fontSize="9"
                               >
-                                {pt.date.slice(5)}
+                                {formatDateShortFr(pt.date)}
                               </text>
                             </g>
                           ))}
@@ -674,7 +710,8 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
                     .map((p) => (
                       <div key={p.date} className="history-ex-line">
                         <span className="history-ex-title">
-                          {p.date} <small style={{ color: '#10b981' }}>(moy. {p.avgWeight}kg)</small>
+                          {formatDateFr(p.date)}{' '}
+                          <small style={{ color: '#10b981' }}>{`(moy. ${formatWeightFr(p.avgWeight)} kg)`}</small>
                         </span>
                         <div className="history-ex-badges">
                           <span className="history-set-chip">{p.setsText}</span>
@@ -682,7 +719,7 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
                             className="history-set-chip"
                             style={{ color: '#fbbf24', fontWeight: 700 }}
                           >
-                            {p.sessionTonnage} kg
+                            {`${formatTonnageFr(p.sessionTonnage)} kg`}
                           </span>
                         </div>
                       </div>

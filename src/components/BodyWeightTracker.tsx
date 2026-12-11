@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Scale, Trash2 } from 'lucide-react';
 import { BodyWeightEntry } from '../types/workout';
+import {
+  formatDateFr,
+  formatDateShortFr,
+  formatWeightFr,
+  parseFrenchDecimal,
+} from '../utils/formatters';
 
 interface BodyWeightTrackerProps {
   entries: BodyWeightEntry[];
@@ -24,8 +30,9 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
   const [dateInput, setDateInput] = useState<string>(getTodayIso());
   const [weightInput, setWeightInput] = useState<string>(() => {
     const latest = entries[entries.length - 1];
-    return latest ? String(latest.weightKg) : '';
+    return latest ? formatWeightFr(latest.weightKg) : '';
   });
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const enrichedPoints = useMemo(() => {
     const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
@@ -53,9 +60,15 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const num = parseFloat(weightInput.replace(',', '.'));
-    if (isNaN(num) || num <= 20 || num > 300 || !dateInput) return;
-    onAddEntry({ date: dateInput, weightKg: Math.round(num * 10) / 10 });
+    const num = parseFrenchDecimal(weightInput);
+    if (num === null || num <= 20 || num > 300 || !dateInput) {
+      setErrorMsg('Saisis un poids valide entre 20 et 300 kg (ex : 78,4).');
+      return;
+    }
+    setErrorMsg(null);
+    const rounded = Math.round(num * 10) / 10;
+    setWeightInput(formatWeightFr(rounded));
+    onAddEntry({ date: dateInput, weightKg: rounded });
   };
 
   return (
@@ -69,11 +82,11 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
         <div className="bw-kpis-row">
           <div className="bw-kpi">
             <span>Dernière pesée</span>
-            <strong>{latest ? `${latest.weightKg} kg` : '—'}</strong>
+            <strong>{latest ? `${formatWeightFr(latest.weightKg)} kg` : '—'}</strong>
           </div>
           <div className="bw-kpi highlight">
             <span>Moyenne 7 jours</span>
-            <strong>{latest ? `${latest.avg7} kg` : '—'}</strong>
+            <strong>{latest ? `${formatWeightFr(latest.avg7)} kg` : '—'}</strong>
           </div>
           <div className="bw-kpi">
             <span>Tendance</span>
@@ -89,7 +102,9 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
                     : 'var(--text-primary)',
               }}
             >
-              {deltaAvg === null ? '—' : `${deltaAvg > 0 ? '+' : ''}${deltaAvg} kg`}
+              {deltaAvg === null
+                ? '—'
+                : `${deltaAvg > 0 ? `+${formatWeightFr(deltaAvg)}` : formatWeightFr(deltaAvg)} kg`}
             </strong>
           </div>
         </div>
@@ -100,20 +115,28 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
             aria-label="Date de pesée"
             value={dateInput}
             onChange={(e) => setDateInput(e.target.value)}
-            style={{ maxWidth: '145px' }}
           />
           <input
             type="text"
             inputMode="decimal"
             aria-label="Poids en kg"
-            placeholder="Ex : 78,4"
+            placeholder="78,4 kg"
             value={weightInput}
-            onChange={(e) => setWeightInput(e.target.value)}
+            onChange={(e) => {
+              setErrorMsg(null);
+              setWeightInput(e.target.value);
+            }}
           />
           <button type="submit" className="primary-btn-sm" style={{ minHeight: '48px', flexShrink: 0 }}>
             <Plus size={16} /> Pesée
           </button>
         </form>
+
+        {errorMsg && (
+          <div className="set-inline-error" role="alert" style={{ marginTop: '0.5rem' }}>
+            ⚠️ {errorMsg}
+          </div>
+        )}
 
         {enrichedPoints.length > 0 && (
           <>
@@ -170,7 +193,7 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
                               fontSize="9"
                               fontWeight="700"
                             >
-                              {pt.avg7}kg
+                              {formatWeightFr(pt.avg7)} kg
                             </text>
                           )}
                           {(pts.length <= 6 || i === 0 || i === pts.length - 1) && (
@@ -181,7 +204,7 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
                               fill="#94a3b8"
                               fontSize="8.5"
                             >
-                              {pt.date.slice(5)}
+                              {formatDateShortFr(pt.date)}
                             </text>
                           )}
                         </g>
@@ -199,13 +222,13 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
                 .map((p) => (
                   <div key={p.date} className="bw-entry-pill">
                     <span>
-                      {p.date.slice(5)} : <strong>{p.weightKg} kg</strong>
+                      {formatDateFr(p.date)} : <strong>{formatWeightFr(p.weightKg)} kg</strong>
                     </span>
                     <button
                       type="button"
                       className="bw-del-btn"
                       onClick={() => onDeleteEntry(p.date)}
-                      aria-label={`Supprimer la pesée du ${p.date}`}
+                      aria-label={`Supprimer la pesée du ${formatDateFr(p.date)}`}
                     >
                       <Trash2 size={12} />
                     </button>

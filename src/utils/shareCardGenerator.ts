@@ -1,4 +1,5 @@
 import { formatWorkoutDuration, WorkoutSummaryData } from '../components/WorkoutSummaryModal';
+import { formatDateFr, formatTonnageFr, formatWeightFr } from './formatters';
 
 function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -33,6 +34,49 @@ function drawTextEllipsis(
     t = t.slice(0, -1);
   }
   ctx.fillText(`${t}…`, x, y);
+}
+
+function canvasToBlobSafe(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finishFromDataUrl = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        const dataUrl = canvas.toDataURL('image/png');
+        const base64 = dataUrl.split(',')[1];
+        if (!base64) {
+          reject(new Error('Impossible de générer l’image'));
+          return;
+        }
+        const binStr = atob(base64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) {
+          bytes[i] = binStr.charCodeAt(i);
+        }
+        resolve(new Blob([bytes], { type: 'image/png' }));
+      } catch {
+        reject(new Error('Impossible de générer l’image'));
+      }
+    };
+
+    const timer = window.setTimeout(finishFromDataUrl, 2000);
+    try {
+      canvas.toBlob((blob) => {
+        if (settled) return;
+        window.clearTimeout(timer);
+        if (blob) {
+          settled = true;
+          resolve(blob);
+        } else {
+          finishFromDataUrl();
+        }
+      }, 'image/png');
+    } catch {
+      window.clearTimeout(timer);
+      finishFromDataUrl();
+    }
+  });
 }
 
 export async function renderWorkoutShareCard(
@@ -94,7 +138,7 @@ export async function renderWorkoutShareCard(
   // Date & Session title
   ctx.fillStyle = '#94a3b8';
   ctx.font = '600 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`SÉANCE VALIDÉE · ${summary.date}`, 96, 224);
+  ctx.fillText(`SÉANCE VALIDÉE · ${formatDateFr(summary.date)}`, 96, 224);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 72px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -117,15 +161,16 @@ export async function renderWorkoutShareCard(
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 92px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`${Math.round(summary.totalTonnage).toLocaleString('fr-FR')} kg`, 136, 530);
+  ctx.fillText(`${formatTonnageFr(summary.totalTonnage)} kg`, 136, 530);
 
   if (summary.previousSessionTonnage && summary.previousSessionTonnage > 0) {
-    const diff = Math.round(summary.totalTonnage - summary.previousSessionTonnage);
+    const diff = Math.round((summary.totalTonnage - summary.previousSessionTonnage) * 10) / 10;
     const pct = Math.round((diff / summary.previousSessionTonnage) * 100);
     ctx.fillStyle = diff >= 0 ? '#34d399' : '#94a3b8';
     ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const diffStr = diff >= 0 ? `+${formatTonnageFr(diff)}` : formatTonnageFr(diff);
     ctx.fillText(
-      `${diff >= 0 ? `+${diff}` : diff} kg (${pct >= 0 ? `+${pct}` : pct}%) vs dernière séance`,
+      `${diffStr} kg (${pct >= 0 ? `+${pct}` : pct}%) vs dernière séance`,
       136,
       582
     );
@@ -185,7 +230,7 @@ export async function renderWorkoutShareCard(
     ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const prText = summary.newRecords
       .slice(0, 2)
-      .map((p) => `${p.exercise.split('(')[0].trim()} (${p.weightKg}kg × ${p.reps})`)
+      .map((p) => `${p.exercise.split('(')[0].trim()} (${formatWeightFr(p.weightKg)} kg × ${p.reps})`)
       .join('  ·  ');
     drawTextEllipsis(ctx, prText, 132, cursorY + 108, width - 264);
     cursorY += 192;
@@ -215,12 +260,7 @@ export async function renderWorkoutShareCard(
   ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.fillText('nicolasker.github.io/sport-app', 96, height - 92);
 
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error('Impossible de générer l’image'));
-    }, 'image/png');
-  });
+  return canvasToBlobSafe(canvas);
 }
 
 export async function shareOrDownloadRecapCard(
@@ -230,20 +270,31 @@ export async function shareOrDownloadRecapCard(
   const blob = await renderWorkoutShareCard(summary, profileName);
   const filename = `ironpulse-${summary.date}.png`;
   const file = new File([blob], filename, { type: 'image/png' });
+  const isTouchMobile =
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
 
   if (
+    isTouchMobile &&
     typeof navigator !== 'undefined' &&
     typeof navigator.share === 'function' &&
     typeof navigator.canShare === 'function' &&
     navigator.canShare({ files: [file] })
   ) {
     try {
-      await navigator.share({
-        title: `Séance ${summary.sessionName} — IronPulse`,
-        text: `${Math.round(summary.totalTonnage)} kg soulevés sur ${summary.sessionName} (${summary.date})`,
-        files: [file],
-      });
-      return { method: 'share' };
+      const result = await Promise.race([
+        navigator
+          .share({
+            title: `Séance ${summary.sessionName} — IronPulse`,
+            text: `${formatTonnageFr(summary.totalTonnage)} kg soulevés sur ${summary.sessionName} (${formatDateFr(summary.date)})`,
+            files: [file],
+          })
+          .then(() => 'shared' as const),
+        new Promise<'timeout'>((resolve) => window.setTimeout(() => resolve('timeout'), 4500)),
+      ]);
+      if (result === 'shared') {
+        return { method: 'share' };
+      }
+      // Timeout falls back to download below
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') {
         return { method: 'cancelled' };
