@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Calendar, Edit3, Flame, LineChart, Share2, Trash2, TrendingUp, Trophy, X } from 'lucide-react';
+import { Award, Calendar, Clock, Edit3, Flame, LineChart, Share2, Trash2, TrendingUp, Trophy, X } from 'lucide-react';
 import { BodyWeightEntry, JournalRow, ProgramTemplate } from '../types/workout';
 import { getSessionDuration, normalizeExerciseKey } from '../services/sheetsApi';
 import { ConsistencyCalendar } from './ConsistencyCalendar';
 import { BodyWeightTracker } from './BodyWeightTracker';
+import { formatWorkoutDuration } from './WorkoutSummaryModal';
 import {
   formatDateFr,
   formatDateShortFr,
@@ -426,14 +427,22 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
             pastSessions.map((sess) => {
             const sessKey = `${sess.date}_${sess.sessionName}`;
             const isConfirmingDelete = confirmDeleteKey === sessKey;
+            const durationMins = getSessionDuration(sess.date, sess.sessionName);
 
             return (
               <article key={sessKey} className="history-session-card">
                 <div className="history-session-header">
                   <div>
-                    <span className="history-date">
-                      <Calendar size={13} /> {formatDateFr(sess.date)}
-                    </span>
+                    <div className="history-date-row">
+                      <span className="history-date">
+                        <Calendar size={13} /> {formatDateFr(sess.date)}
+                      </span>
+                      {durationMins !== null && (
+                        <span className="history-duration-pill">
+                          <Clock size={12} /> {formatWorkoutDuration(durationMins)}
+                        </span>
+                      )}
+                    </div>
                     <h3>{sess.sessionName}</h3>
                   </div>
                   <div className="history-header-actions">

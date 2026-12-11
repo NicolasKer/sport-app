@@ -1673,12 +1673,33 @@ button:focus-visible {
   margin-left: auto;
 }
 
+.history-date-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
 .history-date {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
   font-size: 0.75rem;
   color: var(--text-secondary);
+}
+
+.history-duration-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.24rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #67e8f9;
+  background: rgba(6, 182, 212, 0.14);
+  border: 1px solid rgba(6, 182, 212, 0.3);
+  border-radius: 99px;
+  padding: 0.08rem 0.48rem;
+  white-space: nowrap;
 }
 
 .history-session-header h3 {

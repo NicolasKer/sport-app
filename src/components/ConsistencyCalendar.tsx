@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Flame } from 'lucide-react';
+import { getSessionDuration } from '../services/sheetsApi';
 import { formatDateFr, formatTonnageFr, pluralize } from '../utils/formatters';
+import { formatWorkoutDuration } from './WorkoutSummaryModal';
 
 interface PastSessionSummary {
   date: string;
@@ -196,16 +198,21 @@ export const ConsistencyCalendar: React.FC<ConsistencyCalendarProps> = ({ pastSe
 
         {selectedDayIso && selectedDaySessions.length > 0 && (
           <div className="calendar-day-detail">
-            {selectedDaySessions.map((s, idx) => (
-              <div key={idx} className="calendar-detail-row">
-                <strong>
-                  {`${formatDateFr(selectedDayIso)} · ${s.sessionName}`}
-                </strong>
-                <span>
-                  {`${pluralize(s.totalSets, 'série')} · ${formatTonnageFr(s.totalTonnage)} kg`}
-                </span>
-              </div>
-            ))}
+            {selectedDaySessions.map((s, idx) => {
+              const durationMins = getSessionDuration(selectedDayIso, s.sessionName);
+              return (
+                <div key={idx} className="calendar-detail-row">
+                  <strong>
+                    {`${formatDateFr(selectedDayIso)} · ${s.sessionName}`}
+                  </strong>
+                  <span>
+                    {`${pluralize(s.totalSets, 'série')} · ${formatTonnageFr(s.totalTonnage)} kg${
+                      durationMins !== null ? ` · ⏱️ ${formatWorkoutDuration(durationMins)}` : ''
+                    }`}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
