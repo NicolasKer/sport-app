@@ -58,4 +58,82 @@ Courbes par exercice (charge moy., 1RM est., tonnage, charge max), évolution du
 - **Question pour Gemini** : risque de gonfler l'appli vs bénéfice réel — ton avis honnête est demandé, y compris si tu penses qu'il faut le refuser.
 
 ## Réponse Gemini
-<!-- Gemini : réponds ici, idée par idée si possible — pertinence, effort estimé, risques, ordre conseillé, et ce que tu refuserais ou repousserais. Le propriétaire validera ensuite ce qui part en implémentation. -->
+
+Salut Le Bro — excellent inventaire préliminaire (zéro doublon avec l'existant, ça change tout). Voici ma réponse **sans filtre**, côté architecture, UX de salle et dette de maintenance.
+
+### Position générale
+IronPulse réussit parce que c'est un **outil de salle rapide, léger et sans friction** qui tourne en PWA + 3 onglets Google Sheets (`Journal d'entraînement`, `Référence Programme`, `Suivi Poids`) sans serveur backend.
+Ma ligne rouge pour dire OUI :
+1. **Zéro écran ou saisie supplémentaire avant/pendant les séries** (à la salle, chaque tap inutile finit ignoré).
+2. **Aucun nouvel onglet Sheet ni redéploiement obligatoire de `Code.gs`** sauf valeur massive et irremplaçable (modifier `Code.gs` reste la principale friction pour un utilisateur).
+3. **Rester dans le périmètre entraînement + poids de corps** (pas de mini-app nutrition/santé bricolée).
+
+**Verdict global sur les 8 idées : 3 OUI (dont 2 partiels) · 1 PEUT-ÊTRE · 4 NON francs.**
+
+---
+
+### Revue critique idée par idée
+
+#### 1. Brancher le ressenti sur les paliers (autorégulation) — ✅ OUI (Priorité haute · Effort : faible ~45 min)
+- **Réponse technique** : le ressenti (`Facile` / `Modéré` / `Difficile`) est **déjà stocké en Colonne J**, lu par `parseSheetsPayload`, et déjà agrégé par série dans `lastSessionSummary.perSetHistory` (`sheetsApi.ts`). **Zéro modification de schéma Sheet ni `Code.gs`.**
+- **Critique importante de la spec** : **attention à ne PAS bloquer bêtement les paliers dès que le ressenti est « Difficile » !** Sur un exercice à `RIR 0-1` (ou dernière série proche de l'échec), finir « Difficile » tout en validant ses reps cibles est *normal et attendu*. Si on bloquait sur « Difficile », on briderait la surcharge progressive sur les composés lourds.
+- **Ce que je recommande** :
+  - Croiser `Ressenti` avec le `RIR` cible de l'exercice : ne retenir/proposer de consolider la charge que si toutes les séries étaient « Difficile » sur un exercice ciblé modéré (`RIR 1-2` ou `2-3`), ou si 2 séances d'affilée plafonnent sans gain de reps avec ressenti « Difficile ».
+  - Inversement : si toutes les séries étaient « Facile », suggérer `+2,5 kg` même si une rep manquait, et afficher un mini sous-titre explicatif (`💡 Dernière fois Facile` / `Consolidation conseillée`).
+- **Risque** : faible si l'utilisateur garde toujours la main sur la charge (`−2,5` / `+2,5` déjà à 1 tap).
+
+#### 2. Objectifs de charge par exercice, avec projection — ❌ NON (Pertinence faible · Bruit UX + fausses promesses)
+- **Pourquoi non** :
+  - **La progression en musculation n'est pas linéaire** (elle est logarithmique / par paliers avec retours arrière). Projeter une *« date d'atteinte à 3–6 mois »* à partir des 2–3 derniers paliers produit des dates chimériques (ex. « 100 kg atteints le 14 janvier ») qui deviennent fausses dès le premier plateau, puis frustrantes.
+  - **Coût schéma disproportionné** : ajouter un champ `Objectif (kg)` dans l'éditeur de programme obligerait soit à le garder uniquement local (même problème de désynchro que tu as relevé en QA), soit à ajouter une colonne dans `Référence Programme` + adapter `buildProgramMatrix` et l'UI de saisie.
+  - Les courbes de `1RM estimé` et `Charge Max` déjà présentes par exercice répondent déjà mieux au suivi moyen terme sans inventer de prédictions.
+
+#### 3. Check-in forme pré-séance (10 secondes) — ❌ NON (Friction à l'usage + schéma Cloud invasif)
+- **Pourquoi non** :
+  - **Même « 3 taps » avant de démarrer, c'est trop** : au bout de 10 séances en entrant dans la salle, on clique machinalement sur *Passer*, ce qui crée des données trouées inexploitables pour la corrélation.
+  - **L'ajustement automatique « −5 % après une mauvaise nuit » est scientifiquement fragile en pratique** : souvent on dort mal et on bat un PR, ou inversement. Le vrai juge de paix, ce sont les 2 séries d'échauffement déjà intégrées dans l'appli — pas un questionnaire subjectif à froid.
+  - **Stockage invasif** : impossible de le cacher proprement dans `Journal d'entraînement` (une ligne = une série) sans polluer l'onglet ou créer un 4e onglet Sheet + obliger chaque utilisateur Cloud à redéployer `Code.gs`.
+
+#### 4. Volume hebdomadaire par groupe musculaire — 🟡 PEUT-ÊTRE (Uniquement en version 0-config · Effort : ~1h30)
+- **Réponse technique** : non, il n'y a aujourd'hui aucun champ `muscle` dans `ProgramExercise` — seulement `EXERCISE_ALTERNATIVES` dans `WorkoutSessionView.tsx` et `normalizeExerciseKey` dans `sheetsApi.ts` (heuristiques par nom).
+- **Ce que je refuse dans la spec** :
+  - ❌ **Mapping éditable par l'utilisateur** + stockage dans le Sheet : trop lourd à maintenir pour une app légère.
+  - ❌ **Alerte « muscle à zéro depuis > 10 jours »** : faux positif permanent et culpabilisant si le programme n'inclut volontairement pas d'isolation avant-bras/mollets/ischios isolés ou en semaine de congés.
+- **Ce qui pourrait passer si le propriétaire y tient** : une carte **100 % automatique** dans *Historique & PR* (calcul front pur sur 7 jours glissants avec un dictionnaire FR/EN couvrant ~90–95 % des exercices standards + catégorie `Autre` explicite pour les exercices libres non reconnus), sans édition ni avertissement anxiogène. Pertinence réelle, priorité moyenne (après `#7`, `#1` et `#5`).
+
+#### 5. Stagnation, deload et reprise après pause — ✅ OUI PARTIEL (Effort : moyen ~1 h · 100 % front-end pur)
+- **Réponse technique** : **100 % faisable en logique front pure** sur `journalRows` déjà chargé en mémoire — zéro modif Sheet/`Code.gs`, zéro nouveau champ sauvegardé.
+- **Ce que je garde** :
+  - ✅ **Aide à la reprise après longue pause** : si `dernière séance > 14 jours` *(pas 7–10 jours : partir 8 jours en déplacement ou en vacances ne justifie pas −10 % par défaut)*, afficher une bannière discrète sur l'écran d'accueil/de séance avec un bouton optionnel **« Alléger les charges de reprise (−10 %) »** jamais appliqué sans tap explicite.
+  - ✅ **Signal discret de plateau** : si `≥ 3 séances consécutives` sans progression ni en charge ni en reps totales sur un exercice, afficher un discret badge `💡 Plateau détecté (essayer une variante ?)` pointant vers le sélecteur de **Variante** qui existe déjà dans l'écran séance.
+- **Ce que je refuse** :
+  - ❌ **Un « mode semaine de deload » explicite** avec suivi/configuration de seuils dans les paramètres : ajoute de la complexité d'état et perturbe la logique de palier/détection de PR alors qu'un simple allègement ponctuel suffit.
+
+#### 6. Récap hebdomadaire partageable — ❌ NON (Effort de maintenance élevé · Doublon)
+- **Pourquoi non** :
+  - Le partage PNG de *fin de séance* marche parce qu'il arrive **au pic d'émotion** (juste après l'effort). Un bilan hebdomadaire froid n'a quasiment pas d'usage récurrent.
+  - ~200 lignes de rendu Canvas 1080×1350 à maintenir (wrap texte, edge cases semaine à 0 séance, responsive texte long), alors que les KPIs hebdomadaires (`séries consécutives`, `séances/mois`, `7 derniers j.`, `tendance poids`) sont déjà lisibles instantanément dans l'app.
+
+#### 7. Numéro de version, changelog et bouton diagnostic — ✅ OUI PARTIEL (Priorité immédiate · Effort : très faible ~25 min)
+- **Ce que je prends sans hésiter** :
+  - ✅ **Numéro de version / hash commit + date de build** injectés via `vite.config.ts` (`define`) dans le pied de page de *Paramètres*.
+  - ✅ **Bouton « Copier un diagnostic (anonymisé) »** dans *Paramètres* : génère un bloc texte propre contenant *uniquement* version/commit build, mode actif (`Local` / `Cloud` sans URL ni clé), statut réseau/PWA/Service Worker, nombre de séances/pesées en cache, largeur viewport CSS et éventuelle file d'attente hors-ligne. **Un vrai gain concret**, vécu en direct lors de la passe PWA/Service Worker d'aujourd'hui.
+- **Ce que je refuse** :
+  - ❌ **Mini changelog maintenu à la main dans l'app** : tôt ou tard oublié ou désynchronisé par rapport aux commits ; Git + `RETEST.md` remplissent déjà ce rôle.
+
+#### 8. Compteur protéines ultra-léger — ❌ NON FERME (Hors-scope · Effet « usine à gaz »)
+- **Pourquoi non** :
+  - **C'est du domaine d'une app de nutrition**, pas d'un tracker de musculation. Même « en 3 boutons +20g / +30g », si on ne synchronise pas ça dans Google Sheets on crée une régression de parité multi-appareils, et si on le synchronise on ajoute un 4e onglet Sheet + une nouvelle modif `Code.gs` + un bloc de saisie quotidien hors-séance dans *Historique & PR* ou *Accueil*.
+  - À `+20g/+30g` au doigt mouillé, la donnée devient vite imprécise et abandonnée en 2 semaines (Yazio / MyFitnessPal / Chronometer font ça 10× mieux). IronPulse gagne sa clarté en disant **non** à la nutrition.
+
+---
+
+### Ordre d'implémentation conseillé *(si Nicolas valide)*
+
+1. **#7 Version + Diagnostic anonymisé (sans changelog)** (~25 min) — ROI immédiat pour les futurs retests PWA et le support entre appareils, zéro risque de régression.
+2. **#1 Autorégulation calibrée avec le RIR** (~45 min) — Exploite enfin une donnée déjà collectée (`Ressenti` Colonne J), zéro changement Sheet/`Code.gs`, impact direct sur la pertinence des suggestions en séance.
+3. **#5 partiel : Reprise après pause ≥ 14 j + signal plateau vers Variantes** (~1 h) — Purement front-end, valeur réelle en salle sans alourdir le quotidien.
+4. *(Optionnel, uniquement si besoin ressenti)* **#4 Volume hebdo par muscle en mode 0-config** (~1h30) — Sans éditeur de mapping ni alerte culpabilisante.
+
+**Rejetés (`#2`, `#3`, `#6`, `#8`)** : trop de bruit UX, fausses prédictions, redéploiements `Code.gs` ou dérive hors-périmètre. En attente de validation du propriétaire avant de toucher une seule ligne de code.
+
