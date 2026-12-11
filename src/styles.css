@@ -957,6 +957,8 @@ button:focus-visible {
   border-radius: 8px;
   background: var(--bg-surface);
   color: var(--text-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .set-target-mini {
@@ -1566,13 +1568,28 @@ button:focus-visible {
   gap: 0.25rem;
 }
 
+.pr-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
 .pr-ex-name {
+  min-width: 0;
+  flex: 1;
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.pr-chart-hint-icon {
+  color: var(--accent-emerald);
+  opacity: 0.85;
+  flex-shrink: 0;
 }
 
 .pr-main-row {

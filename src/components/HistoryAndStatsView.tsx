@@ -378,7 +378,10 @@ export const HistoryAndStatsView: React.FC<HistoryAndStatsViewProps> = ({
                 className="pr-card clickable-pr-card"
                 onClick={() => setSelectedExerciseName(pr.exercise)}
               >
-                <div className="pr-ex-name">{pr.exercise.split('(')[0].trim()}</div>
+                <div className="pr-card-top">
+                  <div className="pr-ex-name">{pr.exercise.split('(')[0].trim()}</div>
+                  <LineChart size={13} className="pr-chart-hint-icon" aria-hidden="true" />
+                </div>
                 <div className="pr-main-row">
                   <div className="pr-weight">
                     {formatWeightFr(pr.maxWeight)} <span>kg</span>

@@ -691,7 +691,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </form>
 
         {/* 4. Collapsible First-Time Setup Guide for Google Apps Script (Code.gs) */}
-        <details className="settings-accordion" open={!hasCloudConfigured}>
+        <details className="settings-accordion">
           <summary>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
               <Wrench size={15} />

@@ -96,16 +96,16 @@ export function isDurationExercise(name: string, targetReps?: string): boolean {
 }
 
 /**
- * Extracts target seconds (e.g. "45-60s" -> 53, "30s" -> 30) with a 45s default fallback.
+ * Extracts target seconds using the lower bound of a range (e.g. "45-60s" -> 45, "30s" -> 30),
+ * with a 45s default fallback.
  */
 export function parseDurationSecondsTarget(targetReps?: string): number {
   const clean = (targetReps || '').replace(',', '.');
   const range = clean.match(/(\d+)\s*[-–àa]\s*(\d+)/i);
   if (range) {
     const min = parseInt(range[1], 10);
-    const max = parseInt(range[2], 10);
-    if (Number.isFinite(min) && Number.isFinite(max) && max >= min) {
-      return Math.round((min + max) / 2);
+    if (Number.isFinite(min) && min > 0) {
+      return Math.min(MAX_DURATION_SEC, min);
     }
   }
   const single = clean.match(/(\d+)/);

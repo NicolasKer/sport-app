@@ -227,7 +227,13 @@ export const BodyWeightTracker: React.FC<BodyWeightTrackerProps> = ({
                     <button
                       type="button"
                       className="bw-del-btn"
-                      onClick={() => onDeleteEntry(p.date)}
+                      onClick={() => {
+                        const remaining = entries.filter((item) => item.date !== p.date);
+                        const nextLatest = remaining[remaining.length - 1];
+                        setWeightInput(nextLatest ? formatWeightFr(nextLatest.weightKg) : '');
+                        setErrorMsg(null);
+                        onDeleteEntry(p.date);
+                      }}
                       aria-label={`Supprimer la pesée du ${formatDateFr(p.date)}`}
                     >
                       <Trash2 size={12} />
