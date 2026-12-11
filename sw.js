@@ -1,9 +1,9 @@
 // Auto-generated offline Service Worker for IronPulse PWA
-const CACHE_NAME = 'ironpulse-cache-4a3268bdb5';
+const CACHE_NAME = 'ironpulse-cache-f80ebc7897';
 const PRECACHE_URLS = [
   "./",
+  "./assets/index-BokbHNZq.js",
   "./assets/index-DIypLAJ1.css",
-  "./assets/index-DZ6Gsz1o.js",
   "./favicon.svg",
   "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",
